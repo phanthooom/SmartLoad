@@ -250,9 +250,12 @@ export class UI {
         const targetId = btn.getAttribute('data-target');
         document.getElementById(targetId).classList.add('active');
         
-        // If switching to scene, trigger resize to fix canvas size
+        // If switching to scene, trigger resize to fix canvas size and calculate load
         if(targetId === 'view-scene' && this.sceneObj) {
-            setTimeout(() => this.sceneObj.onWindowResize(), 100);
+            setTimeout(() => {
+                this.sceneObj.onWindowResize();
+                this.calculate();
+            }, 100);
             setTimeout(() => this.sceneObj.onWindowResize(), 400);
         }
       });
@@ -553,11 +556,13 @@ export class UI {
     this.renderTable();
     this.form.reset();
     document.getElementById('cargo-modal').classList.add('hidden');
+    this.calculate(); // Автоматически пересчитываем после добавления
   }
 
   removeCargo(id) {
     this.cargoList = this.cargoList.filter(c => c.id !== id);
     this.renderTable();
+    this.calculate(); // Автоматически пересчитываем после удаления
   }
 
   renderTable() {
@@ -705,6 +710,47 @@ export class UI {
           const palletWeight = 20; 
           actualPackedWeight += packer.pallets.length * palletWeight;
         }
+        
+        // --- PHYSICS: Center of Mass & Axle Load Calculation ---
+        let momentZ = 0;
+        let totalComWeight = 0;
+        placedItems.forEach(p => {
+          if (p.packed || p.isManual) {
+            const boxCenterZ = (p.z + p.l / 2) / 100; // in meters
+            momentZ += (p.weight * boxCenterZ);
+            totalComWeight += p.weight;
+          }
+        });
+        
+        let comZ = 0;
+        let loadFront = 0;
+        let loadRear = 0;
+        
+        if (totalComWeight > 0) {
+            comZ = momentZ / totalComWeight;
+            const truckL_m = this.currentContainer.l / 100;
+            const kingpinZ = truckL_m - 1.0; // Седло (тягач) примерно в 1м от передней стенки
+            const axlesZ = 3.0; // Тележка прицепа примерно в 3м от задних дверей
+            
+            if (kingpinZ > axlesZ) {
+                loadFront = totalComWeight * (comZ - axlesZ) / (kingpinZ - axlesZ);
+                loadRear = totalComWeight - loadFront;
+            }
+        }
+        
+        const weightEl = document.getElementById('physics-total-weight');
+        const comZEl = document.getElementById('physics-com-z');
+        const frontEl = document.getElementById('physics-load-front');
+        const rearEl = document.getElementById('physics-load-rear');
+        
+        if (weightEl) weightEl.innerText = `${totalComWeight.toFixed(1)} кг`;
+        if (comZEl) comZEl.innerText = `${comZ.toFixed(2)} м от задней двери`;
+        if (frontEl) {
+            frontEl.innerText = `${Math.round(loadFront)} кг`;
+            frontEl.style.color = loadFront < 0 ? 'var(--danger-color)' : '#0284c7';
+        }
+        if (rearEl) rearEl.innerText = `${Math.round(loadRear)} кг`;
+        // --------------------------------------------------------
         
         this.sceneObj.drawCargo(placedItems, packer.pallets || [], stagedItems);
         

@@ -4,6 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 
 let cachedTruckGeometry = null;
+let cachedTrailerWheelGeometry = null;
 
 export class CargoScene {
   constructor(canvas) {
@@ -52,6 +53,46 @@ export class CargoScene {
     this._texCache = {};
     this._renderScheduled = false;
     this.currentToolMode = 'translate';
+    this.isGameMode = false;
+    this.keys = { w: false, a: false, s: false, d: false, shift: false };
+    
+    window.addEventListener('keydown', (e) => {
+        if (e.key.toLowerCase() === 'shift') {
+            this.toggleGameMode();
+        } else if (this.isGameMode) {
+            if (this.keys.hasOwnProperty(e.key.toLowerCase())) {
+                this.keys[e.key.toLowerCase()] = true;
+            }
+        }
+    });
+    
+    window.addEventListener('keyup', (e) => {
+        if (this.isGameMode) {
+            if (this.keys.hasOwnProperty(e.key.toLowerCase())) {
+                this.keys[e.key.toLowerCase()] = false;
+            }
+        }
+    });
+
+    // Instructions UI
+    this.instructionsEl = document.createElement('div');
+    this.instructionsEl.style.position = 'absolute';
+    this.instructionsEl.style.bottom = '20px';
+    this.instructionsEl.style.left = '50%';
+    this.instructionsEl.style.transform = 'translateX(-50%)';
+    this.instructionsEl.style.color = '#333';
+    this.instructionsEl.style.backgroundColor = 'rgba(255,255,255,0.8)';
+    this.instructionsEl.style.padding = '10px 20px';
+    this.instructionsEl.style.borderRadius = '8px';
+    this.instructionsEl.style.fontFamily = 'sans-serif';
+    this.instructionsEl.style.fontSize = '14px';
+    this.instructionsEl.style.fontWeight = 'bold';
+    this.instructionsEl.style.pointerEvents = 'none';
+    this.instructionsEl.style.display = 'none';
+    this.instructionsEl.style.zIndex = '1000';
+    this.instructionsEl.innerHTML = '🎮 ИГРОВОЙ РЕЖИМ<br/>[W][A][S][D] - Управление фурой<br/>[Shift] - Выйти из режима';
+    document.body.appendChild(this.instructionsEl);
+
 
     
     // Watch sidebar class changes to trigger render
@@ -470,6 +511,53 @@ export class CargoScene {
     animateZoom();
   }
 
+
+  toggleGameMode() {
+    this.isGameMode = !this.isGameMode;
+    
+    if (this.isGameMode) {
+        this.instructionsEl.style.display = 'block';
+        // Detach truck cabin from containerGroup and put in scene for independent movement
+        if (this.truckCabin) {
+            const worldPos = new THREE.Vector3();
+            const worldQuat = new THREE.Quaternion();
+            this.truckCabin.getWorldPosition(worldPos);
+            this.truckCabin.getWorldQuaternion(worldQuat);
+            
+            this.scene.add(this.truckCabin);
+            this.truckCabin.position.copy(worldPos);
+            this.truckCabin.quaternion.copy(worldQuat);
+            
+            this.vehicleAngle = 0;
+            this.vehicleSpeed = 0;
+        }
+        
+        // Move camera to a driving perspective
+        if (this.truckCabin) {
+            const offset = new THREE.Vector3(-10, 5, -10);
+            this.camera.position.copy(this.truckCabin.position).add(offset);
+            this.controls.target.copy(this.truckCabin.position);
+            this.controls.update();
+        }
+        
+        // Start continuous rendering loop for game physics
+        this.requestRender();
+    } else {
+        this.instructionsEl.style.display = 'none';
+        this.keys = { w: false, a: false, s: false, d: false, shift: false };
+        
+        // Re-attach truck cabin to containerGroup
+        if (this.truckCabin && this.containerW) {
+            this.containerGroup.add(this.truckCabin);
+            const sx = this.containerW / 100;
+            const sz = this.containerL / 100;
+            this.truckCabin.position.set(sx/2, -1.0, sz);
+            this.truckCabin.rotation.set(0, 0, 0);
+        }
+        
+        this.resetCameraTarget();
+    }
+  }
   setFocusMode(active) {
     this.cargoGroup.children.forEach(mesh => {
       const isSelected = (mesh === this.selectedMesh);
@@ -1143,6 +1231,58 @@ export class CargoScene {
       }
     }
     
+
+    // Camera Boundary (Dome) to prevent disappearing
+    const maxCameraDistance = 60;
+    const centerPoint = new THREE.Vector3(0,0,0);
+    if (this.camera.position.distanceTo(centerPoint) > maxCameraDistance) {
+        const dir = this.camera.position.clone().sub(centerPoint).normalize();
+        this.camera.position.copy(centerPoint).add(dir.multiplyScalar(maxCameraDistance));
+        this.controls.update();
+    }
+
+    if (this.isGameMode) {
+        needsMore = true; // Continuous rendering
+        
+        if (this.truckCabin) {
+            // Simple car physics
+            if (this.keys.w) this.vehicleSpeed = Math.min(this.vehicleSpeed + 0.005, 0.2);
+            else if (this.keys.s) this.vehicleSpeed = Math.max(this.vehicleSpeed - 0.005, -0.1);
+            else this.vehicleSpeed *= 0.95; // friction
+            
+            if (this.keys.a) this.vehicleAngle += 0.02 * (this.vehicleSpeed > 0 ? 1 : -1);
+            if (this.keys.d) this.vehicleAngle -= 0.02 * (this.vehicleSpeed > 0 ? 1 : -1);
+            
+            this.truckCabin.rotation.y = this.vehicleAngle;
+            this.truckCabin.position.x += Math.sin(this.vehicleAngle) * this.vehicleSpeed;
+            this.truckCabin.position.z += Math.cos(this.vehicleAngle) * this.vehicleSpeed;
+            
+            // Boundary for truck
+            const truckDist = this.truckCabin.position.distanceTo(centerPoint);
+            if (truckDist > maxCameraDistance - 5) {
+                const bounceDir = this.truckCabin.position.clone().sub(centerPoint).normalize();
+                this.truckCabin.position.copy(centerPoint).add(bounceDir.multiplyScalar(maxCameraDistance - 5));
+                this.vehicleSpeed = 0;
+            }
+            
+            // Animate spinWheels (including truck wheels if available)
+            if (this.spinWheels) {
+                this.spinWheels.forEach(w => {
+                    w.rotation.x += this.vehicleSpeed; // visually spin wheels
+                });
+            }
+            
+            // Follow camera
+            const offset = new THREE.Vector3(
+                -Math.sin(this.vehicleAngle) * 10,
+                5,
+                -Math.cos(this.vehicleAngle) * 10
+            );
+            this.camera.position.lerp(this.truckCabin.position.clone().add(offset), 0.1);
+            this.controls.target.lerp(this.truckCabin.position, 0.1);
+            this.controls.update();
+        }
+    }
     // Sidebar offset animation
     const app = document.getElementById('app');
     const isSidebarOpen = app && !app.classList.contains('sidebar-closed');

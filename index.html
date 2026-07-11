@@ -196,7 +196,7 @@
           <!-- Top Right Controls (Settings, Steps) -->
           <div style="position: absolute; top: 20px; right: 400px; display: flex; gap: 1rem; z-index: 10;">
             <button class="btn-secondary" style="background: white; font-size: 0.85rem; border: none; box-shadow: var(--shadow-sm); padding: 0.5rem 1rem; border-radius: 20px;">⚙ Настройки</button>
-            <button class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; border-radius: 20px;" id="calculate-btn">Шаги загрузки</button>
+            <button class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; border-radius: 20px;" id="calculate-btn">Рассчитать</button>
           </div>
           
           <!-- Right Sidebar (JetLoader Style) -->
@@ -219,7 +219,25 @@
               РАСЧЕТЫ РАЗМЕЩЕНИЯ <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><polyline points="6 9 12 15 18 9"></polyline></svg>
             </div>
             <div style="padding: 1rem 1.5rem; border-bottom: 1px solid var(--panel-border); font-size: 0.85rem; font-weight: 600; display: flex; justify-content: space-between; cursor: pointer;">
-              НАГРУЗКА НА ОСИ <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              НАГРУЗКА НА ОСИ
+            </div>
+            <div id="axle-stats-container" style="padding: 1rem 1.5rem; border-bottom: 1px solid var(--panel-border); font-size: 0.8rem; background: #f8fafc;">
+              <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
+                <span style="color: var(--text-muted);">Общий вес:</span>
+                <span id="physics-total-weight" style="font-weight: 600;">0 кг</span>
+              </div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
+                <span style="color: var(--text-muted);">Центр масс (Z):</span>
+                <span id="physics-com-z" style="font-weight: 600;">0.00 м</span>
+              </div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
+                <span style="color: var(--text-muted);">Нагрузка на тягач:</span>
+                <span id="physics-load-front" style="font-weight: 600; color: #0284c7;">0 кг</span>
+              </div>
+              <div style="display: flex; justify-content: space-between;">
+                <span style="color: var(--text-muted);">Нагрузка на оси прицепа:</span>
+                <span id="physics-load-rear" style="font-weight: 600; color: #0284c7;">0 кг</span>
+              </div>
             </div>
             
             <!-- Cargo List -->
@@ -266,6 +284,19 @@
             <div>Левая кнопка: <b>вращение сцены</b></div>
             <div>Правая кнопка: <b>перемещение по сцене</b></div>
             <div>Колесо мыши: <b>масштаб сцены</b></div>
+          </div>
+          
+
+          <!-- Game Mode Overlays -->
+          <div id="game-mode-overlay" style="position: absolute; top: 80px; left: 50%; transform: translateX(-50%); text-align: center; color: white; background: rgba(0,0,0,0.6); padding: 10px 20px; border-radius: 20px; font-weight: 500; pointer-events: none; z-index: 20; transition: opacity 0.3s; opacity: 1;">
+            Нажмите <b>Shift</b> чтобы войти в Игровой Режим (Симулятор вождения)
+          </div>
+
+          <div id="game-mode-hints" style="position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); text-align: center; color: white; background: rgba(0,0,0,0.8); padding: 15px 25px; border-radius: 12px; font-weight: 500; pointer-events: none; z-index: 20; display: none; box-shadow: 0 4px 15px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1);">
+            <div style="font-size: 1.1rem; margin-bottom: 8px; color: #38bdf8; text-transform: uppercase; letter-spacing: 1px;">🎮 Игровой режим активен</div>
+            <div style="font-size: 0.9rem; opacity: 0.9;">
+              <b>W, A, S, D</b> — Управление &nbsp;|&nbsp; <b>Пробел</b> — Тормоз/Дрифт &nbsp;|&nbsp; <b>G</b> — Прицепить трейлер &nbsp;|&nbsp; <b>Shift</b> — Выйти
+            </div>
           </div>
           
           <div id="debug-overlay" style="position:fixed; top:10px; right:10px; background:rgba(0,0,0,0.8); color:lime; padding:10px; font-family:monospace; z-index:9999; pointer-events:none; display:none;">DEBUG READY</div>
