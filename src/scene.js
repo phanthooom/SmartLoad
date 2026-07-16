@@ -111,7 +111,7 @@ export class CargoScene {
       this.onWindowResize();
     });
     resizeObserver.observe(this.canvas.parentElement);
-    this.currentViewOffset = 0;
+    this.currentViewOffset = this._calcSidebarViewOffset(true);
     this.controls.minDistance = 0.5;
     this.controls.maxDistance = 100;
 
@@ -252,20 +252,104 @@ export class CargoScene {
   }
 
   deleteSelected() {
-    if (this.selectedMesh) {
-      if (this.onCargoDelete) {
-        this.onCargoDelete(this.selectedMesh.userData);
-      }
-      this.transformControl.detach();
-      if (Array.isArray(this.selectedMesh.material)) {
-        this.selectedMesh.material.forEach(m => m.emissive.setHex(0x000000));
-      }
-      this.selectedMesh = null;
-      this.setFocusMode(false);
-      this.resetCameraTarget();
-      if (this.onCargoSelect) this.onCargoSelect(null);
-      this.requestRender();
+    if (!this.selectedMesh) return;
+    const data = this.selectedMesh.userData ? { ...this.selectedMesh.userData } : null;
+    this.transformControl.detach();
+    this.cargoGroup.remove(this.selectedMesh);
+    this.selectedMesh = null;
+    this.draggedMesh = null;
+    this.setFocusMode(false);
+    this.resetCameraTarget();
+    if (this.onCargoSelect) this.onCargoSelect(null);
+    if (data && this.onCargoDelete) this.onCargoDelete(data);
+    this.requestRender();
+  }
+
+  rotateSelected90() {
+    const mesh = this.selectedMesh;
+    if (!mesh?.userData?.w) return;
+    const p = mesh.userData;
+    const cx = mesh.position.x;
+    const cz = mesh.position.z;
+    const tmp = p.w;
+    p.w = p.l;
+    p.l = tmp;
+    const w = p.w / 100;
+    const h = p.h / 100;
+    const l = p.l / 100;
+    const geoKey = `${w}_${h}_${l}`;
+    if (!this._geoCache[geoKey]) {
+      this._geoCache[geoKey] = new THREE.BoxGeometry(w, h, l);
     }
+    mesh.geometry = this._geoCache[geoKey];
+    mesh.position.x = cx;
+    mesh.position.z = cz;
+    this._syncCargoUserData(mesh);
+    this.requestRender();
+  }
+
+  _syncCargoUserData(mesh) {
+    const p = mesh.userData;
+    if (!p?.w) return;
+    const w = p.w / 100;
+    const h = p.h / 100;
+    const l = p.l / 100;
+    p.x = (mesh.position.x - w / 2) * 100;
+    p.z = (mesh.position.z - l / 2) * 100;
+    p.y = Math.max(0, (mesh.position.y - h / 2) * 100);
+  }
+
+  getCargoPlacements() {
+    const out = [];
+    for (const mesh of this.cargoGroup.children) {
+      if (!mesh.isMesh || !mesh.userData?.w) continue;
+      this._syncCargoUserData(mesh);
+      const p = mesh.userData;
+      out.push({
+        id: String(p.id),
+        name: p.name,
+        w: p.w, h: p.h, l: p.l,
+        weight: p.weight,
+        rotatable: !!p.rotatable,
+        color: p.color,
+        x: Number(p.x) || 0,
+        y: Number(p.y) || 0,
+        z: Number(p.z) || 0,
+        isStaged: !!p.isStaged,
+        isManual: !!p.isManual,
+        packed: !!p.packed,
+      });
+    }
+    return out;
+  }
+
+  _createCargoMesh(p) {
+    const w = p.w / 100;
+    const h = p.h / 100;
+    const l = p.l / 100;
+    const geoKey = `${w}_${h}_${l}`;
+    if (!this._geoCache[geoKey]) {
+      this._geoCache[geoKey] = new THREE.BoxGeometry(w, h, l);
+    }
+    const matKey = `${p.name}_${p.color}`;
+    if (!this._matCache[matKey]) {
+      const texKey = `${p.name}_${p.color}`;
+      if (!this._texCache[texKey]) {
+        this._texCache[texKey] = this.createTextTexture(p.name, p.color);
+      }
+      const labelMat = new THREE.MeshLambertMaterial({ map: this._texCache[texKey] });
+      const plainMat = new THREE.MeshLambertMaterial({ color: p.color });
+      this._matCache[matKey] = [plainMat, plainMat, plainMat, plainMat, labelMat, plainMat];
+    }
+    const mesh = new THREE.Mesh(this._geoCache[geoKey], this._matCache[matKey]);
+    mesh.userData = { ...p };
+    const x = (p.x || 0) / 100;
+    const y = (p.y || 0) / 100;
+    const z = (p.z || 0) / 100;
+    mesh.position.set(x + w / 2, y + h / 2, z + l / 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
   }
 
   onDoubleClick(event) {
@@ -385,7 +469,61 @@ export class CargoScene {
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const intersectPoint = new THREE.Vector3();
       if (this.raycaster.ray.intersectPlane(this.dragPlane, intersectPoint)) {
-        this.draggedMesh.position.copy(intersectPoint.add(this.dragOffset));
+        const newPos = intersectPoint.clone().add(this.dragOffset);
+        
+        if (this.containerW && this.containerH && this.containerL) {
+          const sx = this.containerW / 100;
+          const sy = this.containerH / 100;
+          const sz = this.containerL / 100;
+          const floorY = this.trailerFloorY ?? 0;
+          
+          const userData = this.draggedMesh.userData;
+          const w = (userData.w || 50) / 100;
+          const h = (userData.h || 50) / 100;
+          const l = (userData.l || 50) / 100;
+          const halfW = w / 2;
+          const halfH = h / 2;
+          const halfL = l / 2;
+          
+          const prevPos = this.draggedMesh.position.clone();
+          
+          // Determine if it was inside the trailer footprint
+          const wasInside = (prevPos.z > -halfL && prevPos.x >= -0.2 && prevPos.x <= sx + 0.2);
+          
+          if (wasInside) {
+            // Clamp X within the left and right trailer walls
+            newPos.x = THREE.MathUtils.clamp(newPos.x, halfW, sx - halfW);
+            // Clamp Y within the floor and ceiling
+            newPos.y = THREE.MathUtils.clamp(newPos.y, floorY + halfH, floorY + sy - halfH);
+            // Clamp Z not to exceed the front wall
+            newPos.z = Math.min(newPos.z, sz - halfL);
+            
+            // If the user tries to slide it out through the back, it can only exit through Z = -halfL
+            if (newPos.z < -halfL) {
+              // Once it's out, it's allowed to exit
+            }
+          } else {
+            // It is outside (staged/carpet zone)
+            // If trying to enter the trailer footprint from outside:
+            if (newPos.z > -halfL && newPos.x >= -0.2 && newPos.x <= sx + 0.2) {
+              // It can ONLY enter if it is aligned with the rear opening (Z = 0)
+              if (prevPos.z <= -halfL && newPos.x >= halfW && newPos.x <= sx - halfW) {
+                // Allowed to enter!
+              } else {
+                // Block entry: keep it outside
+                newPos.z = Math.min(newPos.z, -halfL);
+                // Push it away from side walls to prevent clipping
+                if (newPos.x < sx/2) {
+                  newPos.x = Math.min(newPos.x, -halfW - 0.1);
+                } else {
+                  newPos.x = Math.max(newPos.x, sx + halfW + 0.1);
+                }
+              }
+            }
+          }
+        }
+        
+        this.draggedMesh.position.copy(newPos);
         this.requestRender();
       }
     }
@@ -866,6 +1004,10 @@ export class CargoScene {
     this.controls.target.set(sx/2, sy/2, sz/2);
     this.controls.update();
 
+    const appEl = document.getElementById('app');
+    const sidebarOpen = !(appEl && appEl.classList.contains('sidebar-closed'));
+    this.applySidebarViewOffset(sidebarOpen, true);
+
     this.renderer.render(this.scene, this.camera);
     this.requestRender();
   }
@@ -1145,45 +1287,34 @@ export class CargoScene {
     const allItemsToDraw = [...placedItems, ...stagedItems];
 
     for (const p of allItemsToDraw) {
-      if (!p.packed && !p.isStaged) continue; // Only skip if it's completely unpacked and NOT staged
-      
-      const w = p.w / 100;
-      const h = p.h / 100;
-      const l = p.l / 100;
-      const x = p.x / 100;
-      const y = p.y / 100;
-      const z = p.z / 100;
-
-      // Reuse geometry from class-level cache
-      const geoKey = `${w}_${h}_${l}`;
-      if (!this._geoCache[geoKey]) {
-        this._geoCache[geoKey] = new THREE.BoxGeometry(w, h, l);
-      }
-      
-      // Reuse materials from class-level cache
-      const matKey = `${p.name}_${p.color}`;
-      if (!this._matCache[matKey]) {
-        const texKey = `${p.name}_${p.color}`;
-        if (!this._texCache[texKey]) {
-          this._texCache[texKey] = this.createTextTexture(p.name, p.color);
-        }
-        const labelMat = new THREE.MeshLambertMaterial({ map: this._texCache[texKey] });
-        const plainMat = new THREE.MeshLambertMaterial({ color: p.color });
-        this._matCache[matKey] = [plainMat, plainMat, plainMat, plainMat, labelMat, plainMat];
-      }
-
-      const mesh = new THREE.Mesh(this._geoCache[geoKey], this._matCache[matKey]);
-      mesh.userData = p;
-      mesh.position.set(x + w/2, y + h/2, z + l/2);
-      mesh.receiveShadow = true;
-      
-      // If it's staged, make it slightly darker or transparent to indicate it's not in the truck
-      // Actually, since it's sharing a material, we shouldn't modify the material directly.
-      // But we can rely on it being physically on the floor outside the truck to be obvious.
-      
+      if (!p.packed && !p.isStaged) continue;
+      const mesh = this._createCargoMesh(p);
       this.cargoGroup.add(mesh);
     }
     
+    this.requestRender();
+  }
+
+  _calcSidebarViewOffset(isSidebarOpen) {
+    if (!isSidebarOpen || window.innerWidth <= 768) return 0;
+    const width = this.canvas?.clientWidth || window.innerWidth;
+    const sidebarEl = document.getElementById('scene-sidebar-right');
+    const sidebarCover = sidebarEl
+      ? Math.min(sidebarEl.offsetWidth + 40, Math.max(width, 1) * 0.45)
+      : 390;
+    return sidebarCover * 0.5;
+  }
+
+  applySidebarViewOffset(isSidebarOpen, immediate = false) {
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    const targetOffset = this._calcSidebarViewOffset(isSidebarOpen);
+    if (immediate) {
+      this.currentViewOffset = targetOffset;
+      if (targetOffset === 0) this.camera.clearViewOffset();
+      else this.camera.setViewOffset(width, height, targetOffset, 0, width, height);
+    }
     this.requestRender();
   }
 
@@ -1192,10 +1323,13 @@ export class CargoScene {
     const parent = this.canvas.parentElement;
     const w = parent ? parent.clientWidth : this.canvas.clientWidth;
     const h = parent ? parent.clientHeight : this.canvas.clientHeight;
-    if (w === 0 || h === 0) return; // Not visible yet, skip
+    if (w === 0 || h === 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    const app = document.getElementById('app');
+    const open = !(app && app.classList.contains('sidebar-closed'));
+    this.applySidebarViewOffset(open, true);
     this.requestRender();
   }
 
@@ -1283,26 +1417,23 @@ export class CargoScene {
             this.controls.update();
         }
     }
-    // Sidebar offset animation
+    // Sidebar offset: open → truck left of panel; closed → center
     const app = document.getElementById('app');
-    const isSidebarOpen = app && !app.classList.contains('sidebar-closed');
-    const isDesktop = window.innerWidth > 768;
-    const targetOffset = (isSidebarOpen && isDesktop) ? -240 : 0;
+    const isSidebarOpen = !(app && app.classList.contains('sidebar-closed'));
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    const targetOffset = this._calcSidebarViewOffset(isSidebarOpen);
     
-    // Initialize currentViewOffset if it's undefined
     if (this.currentViewOffset === undefined) {
       this.currentViewOffset = targetOffset;
     }
     
-    const width = this.canvas.clientWidth;
-    const height = this.canvas.clientHeight;
-    
     if (width > 0 && height > 0) {
       if (Math.abs(this.currentViewOffset - targetOffset) > 0.5) {
-        this.currentViewOffset += (targetOffset - this.currentViewOffset) * 0.1;
+        this.currentViewOffset += (targetOffset - this.currentViewOffset) * 0.2;
         this.camera.setViewOffset(width, height, this.currentViewOffset, 0, width, height);
         needsMore = true;
-      } else if (this.currentViewOffset !== targetOffset || this.camera.view === null && targetOffset !== 0) {
+      } else {
         this.currentViewOffset = targetOffset;
         if (targetOffset === 0) {
           this.camera.clearViewOffset();
@@ -1352,8 +1483,26 @@ export class CargoScene {
   }
 
   spawnManualClone(p) {
-    const mesh = new THREE.Mesh();
-    mesh.userData = p;
+    const item = {
+      ...p,
+      isManual: true,
+      packed: !p.isStaged,
+      isStaged: !!p.isStaged,
+    };
+    const mesh = this._createCargoMesh(item);
     this.cargoGroup.add(mesh);
+    if (Array.isArray(this.selectedMesh?.material)) {
+      this.selectedMesh.material.forEach((m) => m.emissive.setHex(0x000000));
+    }
+    this.selectedMesh = mesh;
+    if (Array.isArray(mesh.material)) {
+      mesh.material.forEach((m) => m.emissive.setHex(0x444444));
+    }
+    if (this.currentToolMode === 'translate' || this.currentToolMode === 'rotate') {
+      try { this.transformControl.attach(mesh); } catch (_) {}
+    }
+    if (this.onCargoSelect) this.onCargoSelect(mesh.userData);
+    this.requestRender();
+    return mesh;
   }
 }

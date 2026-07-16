@@ -74,7 +74,11 @@
         <div id="view-projects" class="view active">
           <div class="view-header">
             <h1>Список проектов</h1>
-            <button class="btn-primary" id="btn-new-project">Добавить новый проект</button>
+            <div class="header-actions-group">
+              <button class="btn-outline" id="btn-import-project" type="button">Импорт из файла</button>
+              <button class="btn-primary" id="btn-new-project" type="button">Добавить новый проект</button>
+              <input type="file" id="project-import-input" accept="application/json,.json" hidden>
+            </div>
           </div>
           <div class="projects-list-container card">
             <table class="data-table" id="projects-table">
@@ -82,16 +86,10 @@
                 <tr>
                   <th>Название</th>
                   <th>Дата изменения</th>
-                  <th>Действия</th>
+                  <th width="280">Действия</th>
                 </tr>
               </thead>
-              <tbody>
-                <tr class="project-row active">
-                  <td>Текущий проект (без сохранения)</td>
-                  <td>Только что</td>
-                  <td></td>
-                </tr>
-              </tbody>
+              <tbody id="projects-table-body"></tbody>
             </table>
           </div>
         </div>
@@ -193,14 +191,28 @@
             </div>
           </div>
           
-          <!-- Top Right Controls (Settings, Steps) -->
-          <div style="position: absolute; top: 20px; right: 400px; display: flex; gap: 1rem; z-index: 10;">
-            <button class="btn-secondary" style="background: white; font-size: 0.85rem; border: none; box-shadow: var(--shadow-sm); padding: 0.5rem 1rem; border-radius: 20px;">⚙ Настройки</button>
-            <button class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; border-radius: 20px;" id="calculate-btn">Рассчитать</button>
+          <!-- Top Right Controls -->
+          <div class="scene-top-actions" style="position: absolute; top: 20px; right: 400px; display: flex; gap: 1rem; z-index: 10; transition: right 0.3s ease;">
+            <button class="btn-secondary scene-action-btn" id="btn-scene-save-project" type="button" title="Сохранить текущий проект">
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                <polyline points="7 3 7 8 15 8"></polyline>
+              </svg>
+              <span>Сохранить</span>
+            </button>
+            <button class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; border-radius: 20px;" id="calculate-btn" title="Авторасстановка">Авторасстановка</button>
           </div>
           
-          <!-- Right Sidebar (JetLoader Style) -->
-          <div class="scene-sidebar-right card" style="position: absolute; top: 20px; right: 20px; width: 350px; bottom: 20px; display: flex; flex-direction: column; padding: 0; overflow: hidden; z-index: 10;">
+          <!-- Right Sidebar -->
+          <div id="scene-sidebar-right" class="scene-sidebar-right card" style="position: absolute; top: 20px; right: 20px; width: 350px; bottom: 20px; display: flex; flex-direction: column; padding: 0; overflow: hidden; z-index: 10;">
+            <button type="button" id="btn-toggle-scene-sidebar" class="sidebar-collapse-btn" title="Скрыть панель" aria-expanded="true" aria-label="Скрыть панель">
+              <svg class="sidebar-collapse-icon" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                <line x1="15" y1="4" x2="15" y2="20"></line>
+                <polyline points="10 9 7 12 10 15"></polyline>
+              </svg>
+            </button>
             
             <!-- Transport Header -->
             <div style="padding: 1.5rem; text-align: center; border-bottom: 1px solid var(--panel-border);">
@@ -248,33 +260,48 @@
               </div>
             </div>
           </div>
+
+          <button type="button" id="btn-open-scene-sidebar" class="sidebar-reopen-btn" title="Показать панель" aria-label="Показать панель" hidden>
+            <svg class="sidebar-reopen-icon" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+              <line x1="15" y1="4" x2="15" y2="20"></line>
+              <polyline points="8 9 11 12 8 15"></polyline>
+            </svg>
+          </button>
           
           <!-- Bottom Floating Button -->
           <div style="position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 10;">
             <button style="background: #0d9488; color: white; border: none; padding: 0.75rem 2rem; border-radius: 30px; font-weight: 600; font-size: 0.95rem; box-shadow: 0 4px 12px rgba(13, 148, 136, 0.3);">Требуется фургонов: 1</button>
           </div>
           
-          <div style="position: absolute; bottom: 30px; right: 400px; z-index: 10;">
-            <button class="btn-secondary" style="background: transparent; border: none; color: var(--accent-color); font-weight: 600; font-size: 0.85rem;">СОХРАНИТЬ В ФАЙЛ 💾</button>
+          <div class="scene-export-wrap" style="position: absolute; bottom: 30px; right: 400px; z-index: 10; transition: right 0.3s ease;">
+            <button class="btn-secondary scene-export-btn" id="btn-export-project" type="button" title="Сохранить проект в файл">
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Сохранить в файл</span>
+            </button>
           </div>
 
-          <!-- Scene Toolbar (Manual Movement) - Left Aligned -->
-          <div class="scene-toolbar-v2" style="position: absolute; top: 20px; left: 20px; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(8px); border-radius: 12px; box-shadow: var(--shadow-md); z-index: 10;">
-            <button class="toolbar-btn" data-tool="select" title="Выделение (Esc)">
+          <!-- Scene Toolbar -->
+          <div class="scene-toolbar-v2" style="position: absolute; top: 20px; left: 20px; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(8px); border-radius: 12px; box-shadow: var(--shadow-md); z-index: 30;">
+            <button class="toolbar-btn" data-tool="select" type="button" title="Выделение (Esc)">
               <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"></path></svg>
             </button>
             <div class="toolbar-divider" style="width: 100%; height: 1px; margin: 0.25rem 0;"></div>
-            <button class="toolbar-btn active" data-tool="translate" title="Перемещение (T)">
+            <button class="toolbar-btn active" data-tool="translate" type="button" title="Перемещение (T)">
               <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><polyline points="5 9 2 12 5 15"></polyline><polyline points="9 5 12 2 15 5"></polyline><polyline points="19 9 22 12 19 15"></polyline><polyline points="9 19 12 22 15 19"></polyline><line x1="2" y1="12" x2="22" y2="12"></line><line x1="12" y1="2" x2="12" y2="22"></line></svg>
             </button>
-            <button class="toolbar-btn" data-tool="rotate" title="Вращение (R)">
+            <button class="toolbar-btn" data-tool="rotate" type="button" title="Повернуть на 90° (R)">
               <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.59-9.21l5.67-5.67"></path></svg>
             </button>
             <div class="toolbar-divider" style="width: 100%; height: 1px; margin: 0.25rem 0;"></div>
-            <button class="toolbar-btn" data-tool="clone" title="Клонировать (C)">
+            <button class="toolbar-btn" data-tool="clone" type="button" title="Клонировать (C)">
               <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
             </button>
-            <button class="toolbar-btn danger" data-tool="delete" title="Удалить">
+            <button class="toolbar-btn danger" data-tool="delete" type="button" title="Удалить">
               <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             </button>
           </div>

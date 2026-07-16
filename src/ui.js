@@ -1,4 +1,5 @@
 import { Packer } from './packer.js';
+import { attachProjectMethods, initProjectFeatures } from './project-ui.js';
 
 export class UI {
   constructor(sceneObj) {
@@ -54,6 +55,7 @@ export class UI {
     this.initTransportCatalog();
     this.initSceneToolbar();
     this.initSettings();
+    initProjectFeatures(this);
     this.init();
   }
   
@@ -178,14 +180,8 @@ export class UI {
       btn.addEventListener('click', () => {
         const tool = btn.getAttribute('data-tool');
         
-        if (tool === 'delete') {
-          if (this.sceneObj) this.sceneObj.deleteSelected();
-          return; // Don't change active tool state for actions
-        } else if (tool === 'clone') {
-          if (this.sceneObj && this.sceneObj.selectedMesh) {
-             if (this.sceneObj.onCargoClone) this.sceneObj.onCargoClone(this.sceneObj.selectedMesh.userData);
-          }
-          return;
+        if (tool === 'delete' || tool === 'clone' || tool === 'rotate') {
+          return; // handled by project-ui toolbar fix
         }
         
         // Switch tool mode
@@ -254,9 +250,12 @@ export class UI {
         if(targetId === 'view-scene' && this.sceneObj) {
             setTimeout(() => {
                 this.sceneObj.onWindowResize();
-                this.calculate();
+                this.onSceneViewShown();
             }, 100);
             setTimeout(() => this.sceneObj.onWindowResize(), 400);
+        }
+        if (targetId === 'view-projects') {
+          this.renderProjectsTable();
         }
       });
     });
@@ -332,6 +331,7 @@ export class UI {
                   if (this.sceneObj) {
                       this.sceneObj.createContainer(t.w, t.h, t.l, key);
                   }
+                  this.saveCurrentProjectSilent();
                   this.calculate();
               });
               
@@ -362,6 +362,7 @@ export class UI {
                               this.sceneObj.createContainer(0, 0, 0, ''); // empty
                           }
                       }
+                      this.saveCurrentProjectSilent();
                       this.calculate();
                   });
               }
@@ -410,6 +411,7 @@ export class UI {
                       if (this.sceneObj) {
                           this.sceneObj.createContainer(t.w, t.h, t.l, key);
                       }
+                      this.saveCurrentProjectSilent();
                       this.calculate();
                   });
               }
@@ -426,6 +428,13 @@ export class UI {
           });
       });
       
+      this._refreshTransportUI = () => {
+          renderProjectTransports();
+          const activeFilter = document.querySelector('.t-tab.active')?.getAttribute('data-filter') || 'all';
+          renderCatalog(activeFilter);
+          this.updateTransportInfoUI();
+      };
+
       renderProjectTransports();
       renderCatalog();
       
@@ -499,18 +508,34 @@ export class UI {
 
     this.sceneObj.onCargoClone = (cargoData) => {
       if (!cargoData || !cargoData.id) return;
-      const item = this.cargoList.find(c => c.id === cargoData.id);
-      if (item) {
-        item.qty += 1;
-        this.renderTable();
-        
-        const cloneData = { ...cargoData, isManual: true };
-        cloneData.x += 10;
-        cloneData.y += 10;
-        
-        this.sceneObj.spawnManualClone(cloneData);
-        this.calculate();
+      const item = this.cargoList.find((c) => c.id === cargoData.id);
+      if (!item) return;
+      item.qty += 1;
+      this.renderTable();
+      const gap = Math.max(Number(cargoData.w) || 10, 10) + 2;
+      const cloneData = {
+        ...cargoData,
+        isManual: true,
+        packed: !cargoData.isStaged,
+        isStaged: !!cargoData.isStaged,
+        x: (Number(cargoData.x) || 0) + gap,
+        y: Number(cargoData.y) || 0,
+        z: Number(cargoData.z) || 0,
+      };
+      this.sceneObj.spawnManualClone(cloneData);
+      this.saveCurrentProjectSilent();
+    };
+
+    this.sceneObj.onCargoDelete = (cargoData) => {
+      if (!cargoData?.id) return;
+      const item = this.cargoList.find((c) => c.id === cargoData.id);
+      if (!item) return;
+      item.qty = Math.max(0, (item.qty || 0) - 1);
+      if (item.qty === 0) {
+        this.cargoList = this.cargoList.filter((c) => c.id !== item.id);
       }
+      this.renderTable();
+      this.saveCurrentProjectSilent();
     };
 
     this.form.addEventListener('submit', (e) => {
@@ -521,13 +546,6 @@ export class UI {
     this.calcBtn.addEventListener('click', () => {
       this.calculate();
     });
-
-    // Initial setup
-    if (this.currentContainer) {
-      this.sceneObj.createContainer(this.currentContainer.w, this.currentContainer.h, this.currentContainer.l, this.currentContainerKey);
-    } else {
-      this.sceneObj.createContainer(0, 0, 0, '');
-    }
   }
 
   getRandomColor() {
@@ -556,13 +574,15 @@ export class UI {
     this.renderTable();
     this.form.reset();
     document.getElementById('cargo-modal').classList.add('hidden');
-    this.calculate(); // Автоматически пересчитываем после добавления
+    this.calculate();
+    this.saveCurrentProjectSilent();
   }
 
   removeCargo(id) {
     this.cargoList = this.cargoList.filter(c => c.id !== id);
     this.renderTable();
-    this.calculate(); // Автоматически пересчитываем после удаления
+    this.calculate();
+    this.saveCurrentProjectSilent();
   }
 
   renderTable() {
@@ -600,7 +620,8 @@ export class UI {
     btns.forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.removeCargo(e.target.dataset.id);
+        const id = e.currentTarget.closest('.delete-btn')?.dataset.id;
+        if (id) this.removeCargo(id);
       });
     });
 
@@ -799,6 +820,7 @@ export class UI {
         }
         
         this.overlay.classList.add('hidden');
+        this.saveCurrentProjectSilent();
       } catch (err) {
         const debug = document.getElementById('debug-overlay');
         if (debug) {
@@ -811,3 +833,5 @@ export class UI {
     }, 100);
   }
 }
+
+attachProjectMethods(UI);
