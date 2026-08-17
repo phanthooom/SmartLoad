@@ -22,3 +22,16 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# One-off inspect/patch scripts
+scratch/
+patch_scene.cjs
+patch_scene2.cjs
+inspect.js
+inspect_glb.js
+analyze_stl.cjs
+test_rotation.cjs
+test_wheel_range.cjs
+test_extract_wheels.cjs
+test_three.js
+src/counter.js

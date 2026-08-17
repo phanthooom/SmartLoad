@@ -112,7 +112,8 @@ export class Packer {
   }
 
   _packStandard(itemsToPack, cW, cH, cL, startingPlaced) {
-    const localPlaced = [...startingPlaced];
+    const flipZ = (p) => ({ ...p, z: cL - p.z - p.l });
+    const localPlaced = startingPlaced.map(flipZ);
     
     for (const item of itemsToPack) {
       let placed = false;
@@ -152,9 +153,9 @@ export class Packer {
       }
 
       points.sort((a,b) => {
-        if(a[1] !== b[1]) return a[1] - b[1]; // y
-        if(a[2] !== b[2]) return a[2] - b[2]; // z
-        return a[0] - b[0]; // x
+        if(a[1] !== b[1]) return a[1] - b[1];
+        if(a[2] !== b[2]) return a[2] - b[2];
+        return Math.abs(a[0] - cW / 2) - Math.abs(b[0] - cW / 2);
       });
 
       for (const [x,y,z] of points) {
@@ -171,7 +172,7 @@ export class Packer {
       }
       item.packed = placed;
     }
-    return localPlaced;
+    return localPlaced.map((p) => ({ ...p, z: cL - p.z - p.l }));
   }
 
   _canPlace(x, y, z, w, h, l, cW, cH, cL, localPlaced) {
@@ -185,6 +186,20 @@ export class Packer {
         return false;
       }
     }
+    if (y > 0.5 && !this._hasSupport(x, y, z, w, l, localPlaced)) return false;
     return true;
+  }
+
+  _hasSupport(x, y, z, w, l, localPlaced) {
+    const need = w * l * 0.45;
+    let area = 0;
+    for (const p of localPlaced) {
+      if (Math.abs((p.y + p.h) - y) > 0.8) continue;
+      const ox = Math.max(0, Math.min(x + w, p.x + p.w) - Math.max(x, p.x));
+      const oz = Math.max(0, Math.min(z + l, p.z + p.l) - Math.max(z, p.z));
+      area += ox * oz;
+      if (area >= need) return true;
+    }
+    return false;
   }
 }
