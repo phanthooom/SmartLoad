@@ -23,8 +23,11 @@ jobs:
           node-version: 22
           cache: npm
 
+      # Lockfile is generated with npm 11; Node 22 ships npm 10, which rejects it.
       - name: Install
-        run: npm ci
+        run: |
+          npm install -g npm@11
+          npm ci
 
       - name: Build
         run: npm run build
