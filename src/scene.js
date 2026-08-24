@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { stepCoupledTrailer } from './trailer-hitch.js';
+import { stepCoupledTrailer, trailerLayout, trailerAxleZ } from './trailer-hitch.js';
 
 let cachedTruckGeometry = null;
 let cachedTrailerWheelGeometry = null;
@@ -1262,6 +1262,7 @@ export class CargoScene {
     this.containerL = l;
 
     this.disposeGroup(this.containerGroup);
+    this.trailerAxlesWorldPos = null;
     
     if (!w || !h || !l) {
       console.warn("createContainer aborting: w, h, or l is 0 or undefined");
@@ -1271,6 +1272,9 @@ export class CargoScene {
     const sx = w / 100;
     const sy = h / 100;
     const sz = l / 100;
+    const layout = trailerLayout(sz);
+    this.trailerAxleCenterZ = layout.axleCenterZ;
+    this.trailerLayoutData = layout;
 
     // прицеп (прозрачный белый бокс как в ДжетЛоадер)
     const trailerGeo = new THREE.BoxGeometry(sx, sy, sz);
@@ -1330,8 +1334,7 @@ export class CargoScene {
         const scale = targetDiameter / size.y;
         const wheelY = -1.25 - (bbox.min.y * scale);
 
-        for (let i = 0; i < 3; i++) {
-            const zPos = 1.5 + i * 1.5;
+        for (const zPos of layout.axleZs) {
 
             // Левая сторона (сдвоенное колесо)
             const lo = modelTemplate.clone();
@@ -1789,62 +1792,57 @@ export class CargoScene {
       }
     }
 
+    const layout = trailerLayout(sz);
+
     // 2. Kingpin Plate (седельно-опорная плита с шкворнем под пятак тягача)
-    const kingpinZ = sz - 1.5;
-    const kingpinPlateGeo = new THREE.BoxGeometry(sx - 0.6, 0.04, 1.4);
+    const kingpinZ = layout.kingpinZ;
+    const kingpinPlateGeo = new THREE.BoxGeometry(sx - 0.6, 0.04, Math.min(1.4, sz * 0.35));
     addMesh(kingpinPlateGeo, chassisMat, sx / 2, -0.22, kingpinZ);
 
     const pinGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.14, 16);
     addMesh(pinGeo, blackMat, sx / 2, -0.29, kingpinZ);
 
-    // 3. Detailed 3-Axle Suspension & Axles (3 Моста, Пневмоподушки SAF/BPW и Продольные рычаги)
+    // 3. Suspension & Axles — число осей зависит от длины кузова
     const axleBeamGeo = new THREE.CylinderGeometry(0.07, 0.07, sx - 0.35, 16);
     const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.15, 16);
     const airBagGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.28, 16);
     const brakeChamberGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.16, 12);
     const trailingArmGeo = new THREE.BoxGeometry(0.08, 0.08, 0.8);
 
-    for (let i = 0; i < 3; i++) {
-      const zPos = 1.5 + i * 1.5;
-      const wheelCenterY = -0.75; // Y position of axle line
+    for (const zPos of layout.axleZs) {
+      const wheelCenterY = -0.75;
 
-      // Transverse Axle Shaft (поперечный мост)
       addMesh(axleBeamGeo, chassisMat, sx / 2, wheelCenterY, zPos, 0, 0, Math.PI / 2);
-
-      // Left & Right Axle Hubs (ступицы моста)
       addMesh(hubGeo, blackMat, 0.2, wheelCenterY, zPos, 0, 0, Math.PI / 2);
       addMesh(hubGeo, blackMat, sx - 0.2, wheelCenterY, zPos, 0, 0, Math.PI / 2);
-
-      // Air Suspension Bellows (пневмоподушки амортизаторов - 6 шт)
-      // Left Airbag & Right Airbag sitting above axle under main rails
       addMesh(airBagGeo, chassisMat, 0.4, wheelCenterY + 0.25, zPos);
       addMesh(airBagGeo, chassisMat, sx - 0.4, wheelCenterY + 0.25, zPos);
-
-      // Trailing Arms (продольные рычаги/рессоры подвески)
       addMesh(trailingArmGeo, chassisMat, 0.4, wheelCenterY, zPos + 0.2);
       addMesh(trailingArmGeo, chassisMat, sx - 0.4, wheelCenterY, zPos + 0.2);
-
-      // Brake Air Chambers / Actuators (тормозные энергачи/камеры)
       addMesh(brakeChamberGeo, blackMat, 0.55, wheelCenterY + 0.1, zPos - 0.15, Math.PI / 4, 0, 0);
       addMesh(brakeChamberGeo, blackMat, sx - 0.55, wheelCenterY + 0.1, zPos - 0.15, Math.PI / 4, 0, 0);
     }
 
     // 4. Landing Gear Legs (выдвижные опорные стойки прицепа JOST)
-    const legGeo = new THREE.BoxGeometry(0.12, 1.2, 0.12);
-    addMesh(legGeo, chassisMat, 0.4, -0.6, sz - 2.5);
-    addMesh(legGeo, chassisMat, sx - 0.4, -0.6, sz - 2.5);
+    if (layout.landingZ != null) {
+      const lgZ = layout.landingZ;
+      const legGeo = new THREE.BoxGeometry(0.12, 1.2, 0.12);
+      addMesh(legGeo, chassisMat, 0.4, -0.6, lgZ);
+      addMesh(legGeo, chassisMat, sx - 0.4, -0.6, lgZ);
 
-    const footGeo = new THREE.CylinderGeometry(0.12, 0.16, 0.05, 12);
-    addMesh(footGeo, blackMat, 0.4, -1.22, sz - 2.5);
-    addMesh(footGeo, blackMat, sx - 0.4, -1.22, sz - 2.5);
+      const footGeo = new THREE.CylinderGeometry(0.12, 0.16, 0.05, 12);
+      addMesh(footGeo, blackMat, 0.4, -1.22, lgZ);
+      addMesh(footGeo, blackMat, sx - 0.4, -1.22, lgZ);
 
-    const legCrossGeo = new THREE.BoxGeometry(crossWidth, 0.08, 0.08);
-    addMesh(legCrossGeo, chassisMat, sx / 2, -0.4, sz - 2.5);
+      const legCrossGeo = new THREE.BoxGeometry(crossWidth, 0.08, 0.08);
+      addMesh(legCrossGeo, chassisMat, sx / 2, -0.4, lgZ);
+    }
 
     // 5. Side Protection Guards (боковая защита от заезда)
-    const guardZStart = 5.0;
-    const guardZEnd = sz - 3.2;
-    if (guardZEnd > guardZStart) {
+    const lastAxleZ = layout.axleZs[layout.axleZs.length - 1];
+    const guardZStart = lastAxleZ + 1.15;
+    const guardZEnd = (layout.landingZ != null ? layout.landingZ : kingpinZ) - 0.45;
+    if (guardZEnd > guardZStart + 0.6) {
       const guardLength = guardZEnd - guardZStart;
       const barGeo = new THREE.BoxGeometry(0.03, 0.04, guardLength);
 
@@ -1868,9 +1866,7 @@ export class CargoScene {
     const mudTopGeo = new THREE.BoxGeometry(mudWidth, 0.02, 1.1);
     const mudFlapGeo = new THREE.BoxGeometry(mudWidth, 0.45, 0.02);
 
-    for (let i = 0; i < 3; i++) {
-      const zPos = 1.5 + i * 1.5;
-
+    for (const zPos of layout.axleZs) {
       const lX = 0.22;
       addMesh(mudTopGeo, blackMat, lX, -0.01, zPos);
       addMesh(mudFlapGeo, blackMat, lX, -0.235, zPos - 0.54);
@@ -3908,12 +3904,12 @@ export class CargoScene {
                     .applyQuaternion(this.truckCabin.quaternion)
                     .add(this.truckCabin.position);
                 
-                // Distance from kingpin Z=sz-0.3 to rear axles Z=3.0
-                const L = sz - 3.3;
+                const axleZ = trailerAxleZ(this, sz);
+                const L = (sz - 0.3) - axleZ;
                 
                 // Initialize trailer axles position based on current containerGroup world position to prevent teleporting
                 if (!this.trailerAxlesWorldPos) {
-                    this.trailerAxlesWorldPos = new THREE.Vector3(sx/2, -1.25, 3.0)
+                    this.trailerAxlesWorldPos = new THREE.Vector3(sx/2, -1.25, axleZ)
                         .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.containerGroup.rotation.y)
                         .add(this.containerGroup.position);
                 }
@@ -4056,8 +4052,9 @@ export class CargoScene {
                 if (this.isTrailerCoupled && this.containerW && this.containerL) {
                     const sx = this.containerW / 100;
                     const trailerAngle = this.containerGroup.rotation.y;
-                    wheels.push({ key: 'TL_rear', pos: new THREE.Vector3(0.22, -1.0, 3.0).applyAxisAngle(new THREE.Vector3(0, 1, 0), trailerAngle).add(this.containerGroup.position) });
-                    wheels.push({ key: 'TR_rear', pos: new THREE.Vector3(sx - 0.22, -1.0, 3.0).applyAxisAngle(new THREE.Vector3(0, 1, 0), trailerAngle).add(this.containerGroup.position) });
+                    const axleZ = trailerAxleZ(this, sz);
+                    wheels.push({ key: 'TL_rear', pos: new THREE.Vector3(0.22, -1.0, axleZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), trailerAngle).add(this.containerGroup.position) });
+                    wheels.push({ key: 'TR_rear', pos: new THREE.Vector3(sx - 0.22, -1.0, axleZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), trailerAngle).add(this.containerGroup.position) });
                 }
                 
                 if (!this.prevWheelPositions) this.prevWheelPositions = {};
@@ -4277,7 +4274,8 @@ export class CargoScene {
             const hitchPos2D = new THREE.Vector3(cabHitchWorld.x, -1.0, cabHitchWorld.z);
             
             // Calculate trailer direction vector
-            const L = sz - 3.3;
+            const axleZ = trailerAxleZ(this, sz);
+            const L = (sz - 0.3) - axleZ;
             const headingDir = new THREE.Vector3(Math.sin(this.vehicleAngle), 0, Math.cos(this.vehicleAngle)).normalize();
             
             // Set axles world position exactly L meters behind the hitch along the cab's heading
@@ -4285,7 +4283,7 @@ export class CargoScene {
             this._prevHitchPos = hitchPos2D.clone();
             
             // Correct containerGroup position based on axles (local axles Y offset -1.25 to raise trailer body)
-            const R_localAxles = new THREE.Vector3(sx/2, -1.25, 3.0)
+            const R_localAxles = new THREE.Vector3(sx/2, -1.25, axleZ)
                 .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.vehicleAngle);
             this.containerGroup.position.copy(this.trailerAxlesWorldPos).sub(R_localAxles);
             

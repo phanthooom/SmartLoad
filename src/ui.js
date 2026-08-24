@@ -1,5 +1,6 @@
 import { Packer } from './packer.js';
 import { attachProjectMethods, initProjectFeatures } from './project-ui.js';
+import { trailerLayout } from './trailer-hitch.js';
 
 export class UI {
   constructor(sceneObj) {
@@ -780,8 +781,9 @@ export class UI {
     let loadRear = 0;
     if (totalComWeight > 0 && t) {
       comZ = momentZ / totalComWeight;
-      const kingpinZ = t.l / 100 - 1.0;
-      const axlesZ = 3.0;
+      const layout = trailerLayout(t.l / 100);
+      const kingpinZ = layout.kingpinZ;
+      const axlesZ = layout.axleCenterZ;
       if (kingpinZ > axlesZ) {
         loadFront = totalComWeight * (comZ - axlesZ) / (kingpinZ - axlesZ);
         loadRear = totalComWeight - loadFront;

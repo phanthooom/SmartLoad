@@ -1,8 +1,44 @@
 import * as THREE from 'three';
 
+/** z=0 — задние двери, z=sz — седло/тягач. Короткие кузова: оси сзади, не под кабиной. */
+export function trailerLayout(sz) {
+  const kingpinZ = Math.max(sz - 0.3, 0.8);
+  let axleZs;
+  if (sz < 4.2) {
+    axleZs = [Math.min(1.05, Math.max(0.75, sz * 0.32))];
+  } else if (sz < 9) {
+    axleZs = [1.15, 2.5];
+  } else {
+    axleZs = [1.5, 2.9, 4.3];
+  }
+
+  const minGap = sz < 9 ? 1.85 : 1.4;
+  const maxAxleZ = kingpinZ - minGap;
+  const overflow = axleZs[axleZs.length - 1] - maxAxleZ;
+  if (overflow > 0) {
+    axleZs = axleZs.map((z) => z - overflow);
+    if (axleZs[0] < 0.7) {
+      const bump = 0.7 - axleZs[0];
+      axleZs = axleZs.map((z) => z + bump);
+      while (axleZs.length > 1 && axleZs[axleZs.length - 1] > maxAxleZ) axleZs.pop();
+    }
+  }
+
+  const axleCenterZ = axleZs.reduce((s, z) => s + z, 0) / axleZs.length;
+  let landingZ = kingpinZ - 1.65;
+  if (landingZ < axleZs[axleZs.length - 1] + 0.7) landingZ = null;
+  return { axleZs, axleCenterZ, kingpinZ, landingZ };
+}
+
+export function trailerAxleZ(scene, sz) {
+  if (scene?.trailerAxleCenterZ != null) return scene.trailerAxleCenterZ;
+  return trailerLayout(sz).axleCenterZ;
+}
+
 export function stepCoupledTrailer(scene, hitchPos, L, sx, sz, dt) {
+  const axleZ = trailerAxleZ(scene, sz);
   if (!scene.trailerAxlesWorldPos) {
-    scene.trailerAxlesWorldPos = new THREE.Vector3(sx / 2, -1.25, 3.0)
+    scene.trailerAxlesWorldPos = new THREE.Vector3(sx / 2, -1.25, axleZ)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), scene.containerGroup.rotation.y)
       .add(scene.containerGroup.position);
   }
@@ -51,7 +87,7 @@ export function poseTrailerOnHitch(scene, hitchPos, L, sx, sz) {
   scene.trailerAxlesWorldPos.sub(finalDir.multiplyScalar(L));
 
   const trailerAngle = Math.atan2(finalDir.x, finalDir.z);
-  const R_localAxles = new THREE.Vector3(sx / 2, -1.25, 3.0)
+  const R_localAxles = new THREE.Vector3(sx / 2, -1.25, trailerAxleZ(scene, sz))
     .applyAxisAngle(new THREE.Vector3(0, 1, 0), trailerAngle);
   scene.containerGroup.rotation.order = 'YXZ';
   scene.containerGroup.rotation.x = 0;
