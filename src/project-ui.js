@@ -274,7 +274,8 @@ export function attachProjectMethods(UIClass) {
           this.currentContainer.w,
           this.currentContainer.h,
           this.currentContainer.l,
-          this.currentContainerKey
+          this.currentContainerKey,
+          this.currentContainer.type
         );
       } else {
         this.sceneObj.createContainer(0, 0, 0, '');

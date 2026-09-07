@@ -332,7 +332,7 @@ export class UI {
                   this.currentContainer = t;
                   renderProjectTransports();
                   if (this.sceneObj) {
-                      this.sceneObj.createContainer(t.w, t.h, t.l, key);
+                      this.sceneObj.createContainer(t.w, t.h, t.l, key, t.type);
                   }
                   this.saveCurrentProjectSilent();
                   this.calculate();
@@ -360,7 +360,7 @@ export class UI {
                       
                       if (this.sceneObj) {
                           if (this.currentContainer) {
-                              this.sceneObj.createContainer(this.currentContainer.w, this.currentContainer.h, this.currentContainer.l, this.currentContainerKey);
+                              this.sceneObj.createContainer(this.currentContainer.w, this.currentContainer.h, this.currentContainer.l, this.currentContainerKey, this.currentContainer.type);
                           } else {
                               this.sceneObj.createContainer(0, 0, 0, ''); // empty
                           }
@@ -412,7 +412,7 @@ export class UI {
                       renderProjectTransports();
                       renderCatalog(filter); // Re-render to update "добавлен" status
                       if (this.sceneObj) {
-                          this.sceneObj.createContainer(t.w, t.h, t.l, key);
+                          this.sceneObj.createContainer(t.w, t.h, t.l, key, t.type);
                       }
                       this.saveCurrentProjectSilent();
                       this.calculate();
@@ -462,7 +462,7 @@ export class UI {
       this.currentContainer = this.containerTypes[key];
       this.updateTransportInfoUI();
       if(this.sceneObj) {
-          this.sceneObj.createContainer(this.currentContainer.w, this.currentContainer.h, this.currentContainer.l, key);
+          this.sceneObj.createContainer(this.currentContainer.w, this.currentContainer.h, this.currentContainer.l, key, this.currentContainer.type);
       }
       this.calculate(); // Auto recalculate on change
   }

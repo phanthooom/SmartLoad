@@ -3,7 +3,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { stepCoupledTrailer, trailerLayout, trailerAxleZ } from './trailer-hitch.js';
+import { stepCoupledTrailer, trailerLayout, trailerAxleZ, trailerKingpinZ, poseTrailerOnHitch, trailerHitchLength } from './trailer-hitch.js';
+
+function meshNameKey(name) {
+  return String(name).toUpperCase().replace(/[\s._-]/g, '');
+}
 
 let cachedTruckGeometry = null;
 let cachedTrailerWheelGeometry = null;
@@ -1008,6 +1012,7 @@ export class CargoScene {
         const gameOverlay = document.getElementById('game-mode-overlay');
         if (gameOverlay) gameOverlay.style.display = '';
         this._setForkTargetMesh(null);
+        this._dropAllForkliftCargo();
         this.keys = { w: false, a: false, s: false, d: false, q: false, e: false, shift: false, space: false };
         this._tireSqueal = 0;
 
@@ -1033,7 +1038,7 @@ export class CargoScene {
             this.containerGroup.add(this.truckCabin);
             const sx = this.containerW / 100;
             const sz = this.containerL / 100;
-            this.truckCabin.position.set(sx/2, -1.25, sz + 1.2); // Relative Y is -1.25 to make world Y=-1.0
+            this.truckCabin.position.set(sx/2, -1.25, trailerKingpinZ(this, sz) + 1.5);
             this.truckCabin.rotation.set(0, 0, 0);
             
             // Reset body roll/pitch
@@ -1046,6 +1051,15 @@ export class CargoScene {
         // Reset containerGroup to Editor Mode height Y = 0.25
         this.containerGroup.position.set(0, 0.25, 0);
         this.containerGroup.rotation.set(0, 0, 0);
+        this.trailerAxlesWorldPos = null;
+        this._prevHitchPos = null;
+        this.trailerVelocity2D = new THREE.Vector2(0, 0);
+        this.vehicleVelocity = new THREE.Vector2(0, 0);
+        this.vehicleAngle = 0;
+        this.steeringAngle = 0;
+        this.isTrailerCoupled = true;
+        this.isDrifting = false;
+        this._uncoupleGrace = 0;
         
         // Clear skid marks
         if (this.skidMarkGroup) {
@@ -1255,17 +1269,54 @@ export class CargoScene {
     return false;
   }
 
-  createContainer(w, h, l, type = '') {
-    console.log("createContainer called with:", w, h, l, type);
+  createContainer(w, h, l, type = '', kind = null) {
+    console.log("createContainer called with:", w, h, l, type, kind);
+
+    // После игрового режима группа может стоять далеко в мире — сначала вернуть в редактор.
+    if (this.isGameMode) {
+      this.toggleGameMode();
+    }
+
+    // Кабина в игре живёт на scene; dispose containerGroup её не трогает.
+    if (this.truckCabin && this.truckCabin.parent && this.truckCabin.parent !== this.containerGroup) {
+      this.truckCabin.parent.remove(this.truckCabin);
+      this.disposeGroup(this.truckCabin);
+      this.truckCabin = null;
+    }
+    this.frontLeftWheel = null;
+    this.frontRightWheel = null;
+    this.truckRearWheels = null;
+    this.spinWheels = [];
+    this._trailerBuildId = (this._trailerBuildId || 0) + 1;
+    this._cabinBuildId = (this._cabinBuildId || 0) + 1;
+    const trailerBuildId = this._trailerBuildId;
+
     this.containerW = w;
     this.containerH = h;
     this.containerL = l;
+    this.transportKey = type || null;
+    this.transportKind = kind || null;
 
     this.disposeGroup(this.containerGroup);
+    this.truckCabin = null;
+    this.containerGroup.position.set(0, 0.25, 0);
+    this.containerGroup.rotation.set(0, 0, 0);
     this.trailerAxlesWorldPos = null;
+    this._prevHitchPos = null;
+    this.trailerVelocity2D = new THREE.Vector2(0, 0);
+    this.vehicleVelocity = new THREE.Vector2(0, 0);
+    this.vehicleAngle = 0;
+    this.steeringAngle = 0;
+    this.isTrailerCoupled = true;
+    this.isDrifting = false;
+    this.isBraking = false;
+    this._uncoupleGrace = 0;
     
     if (!w || !h || !l) {
       console.warn("createContainer aborting: w, h, or l is 0 or undefined");
+      this.trailerAxleCenterZ = null;
+      this.trailerLayoutData = null;
+      this.requestRender();
       return;
     }
     
@@ -1326,6 +1377,8 @@ export class CargoScene {
 
     // Добавление красивых сдвоенных колес, извлеченных из оригинальной модели тягача
     const addWheelsToContainer = (modelTemplate) => {
+        if (trailerBuildId !== this._trailerBuildId) return;
+        if (wheelsGroup.parent !== this.containerGroup) return;
         const bbox = new THREE.Box3().setFromObject(modelTemplate);
         const size = new THREE.Vector3();
         bbox.getSize(size);
@@ -1361,10 +1414,11 @@ export class CargoScene {
     } else {
         const loader = new GLTFLoader();
         loader.load('/models/TIRES_01.glb', (gltf) => {
+            if (trailerBuildId !== this._trailerBuildId) return;
             let wheelGroup = new THREE.Group();
             let frontWheelGroup = new THREE.Group();
             gltf.scene.traverse((child) => {
-                if (child.name === 'WHEEL_BIG005' && child.isMesh) {
+                if (meshNameKey(child.name) === 'WHEELBIG005' && child.isMesh) {
                     const mesh = child.clone();
                     mesh.geometry.computeBoundingBox();
                     const center = new THREE.Vector3();
@@ -1375,7 +1429,7 @@ export class CargoScene {
                     mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 15), wEdgeMat));
                     wheelGroup.add(mesh);
                 }
-                if (child.name === 'WHEEL_FRONT_001' && child.isMesh) {
+                if (meshNameKey(child.name) === 'WHEELFRONT001' && child.isMesh) {
                     const mesh = child.clone();
                     mesh.geometry.computeBoundingBox();
                     const center = new THREE.Vector3();
@@ -1405,7 +1459,12 @@ export class CargoScene {
     edges.raycast = () => {};
     this.containerGroup.add(edges);
 
-    if (type !== 'none' && type !== '') {
+    // Тягач: полуприцепы и контейнеры (игровой режим). Без kind — по ключу, если не пустой.
+    const spawnCabin =
+      kind === 'truck' ||
+      kind === 'container' ||
+      (!kind && type && type !== 'none' && type !== '');
+    if (spawnCabin) {
       this.containerGroup.add(this._createTruckCabin(sx, sy, sz));
     }
     
@@ -1630,8 +1689,10 @@ export class CargoScene {
   _createTruckCabin(sx, sy, sz) {
     const group = new THREE.Group();
     this.truckCabin = group;
+    const cabinBuildId = this._cabinBuildId;
     
     const setupMesh = (geometry) => {
+        if (cabinBuildId !== this._cabinBuildId || this.truckCabin !== group) return;
         const cabinMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xcccccc });
         const mesh = new THREE.Mesh(geometry, cabinMat);
 
@@ -1644,7 +1705,7 @@ export class CargoScene {
         const scale = targetHeight / size.y;
         mesh.scale.set(scale, scale, scale);
 
-        group.position.set(sx / 2, -1.25, sz + 1.2);
+        group.position.set(sx / 2, -1.25, trailerKingpinZ(this, sz) + 1.5);
         mesh.position.set(0, 0, 0);
         
         const edgeMat = new THREE.LineBasicMaterial({ color: 0x666666 });
@@ -1660,6 +1721,7 @@ export class CargoScene {
         // --- Add Steerable Front Wheels and Rear Wheels ---
         this.truckRearWheels = [];
         const setupFrontWheels = (frontWheelModel) => {
+            if (cabinBuildId !== this._cabinBuildId || this.truckCabin !== group) return;
             const wl = frontWheelModel.clone();
             wl.scale.set(1.08, 1.08, 1.08);
             wl.rotation.order = 'YXZ';
@@ -1704,9 +1766,10 @@ export class CargoScene {
         } else {
             const loader = new GLTFLoader();
             loader.load('/models/TIRES_01.glb', (gltf) => {
+                if (cabinBuildId !== this._cabinBuildId || this.truckCabin !== group) return;
                 let frontWheelGroup = new THREE.Group();
                 gltf.scene.traverse((child) => {
-                    if (child.name === 'WHEEL_FRONT_001' && child.isMesh) {
+                    if (meshNameKey(child.name) === 'WHEELFRONT001' && child.isMesh) {
                         const wMesh = child.clone();
                         wMesh.geometry.computeBoundingBox();
                         const center = new THREE.Vector3();
@@ -1732,6 +1795,7 @@ export class CargoScene {
     } else {
         const loader = new STLLoader();
         loader.load('/models/truck.stl', (geometry) => {
+            if (cabinBuildId !== this._cabinBuildId || this.truckCabin !== group) return;
             geometry.rotateX(-Math.PI / 2);
             geometry.computeBoundingBox();
             const bbox = geometry.boundingBox;
@@ -1775,8 +1839,10 @@ export class CargoScene {
       return mesh;
     };
 
+    const layout = trailerLayout(sz);
+
     // 1. Main Longitudinal Rails (продольные швеллеры/лонжероны рамы)
-    const railLength = sz - 0.1;
+    const railLength = layout.kingpinZ - 0.1;
     const railGeo = new THREE.BoxGeometry(0.12, 0.22, railLength);
     addMesh(railGeo, chassisMat, 0.4, -0.11, railLength / 2 + 0.1);
     addMesh(railGeo, chassisMat, sx - 0.4, -0.11, railLength / 2 + 0.1);
@@ -1784,15 +1850,13 @@ export class CargoScene {
     // Transverse Crossmembers (поперечины рамы между лонжеронами)
     const crossWidth = (sx - 0.8) - 0.02;
     const crossGeo = new THREE.BoxGeometry(crossWidth, 0.12, 0.08);
-    const numCrossmembers = Math.floor(sz / 1.2);
+    const numCrossmembers = Math.floor(layout.kingpinZ / 1.2);
     for (let c = 1; c <= numCrossmembers; c++) {
       const cZ = c * 1.2;
-      if (cZ < sz - 0.5) {
+      if (cZ < layout.kingpinZ - 0.5) {
         addMesh(crossGeo, chassisMat, sx / 2, -0.11, cZ);
       }
     }
-
-    const layout = trailerLayout(sz);
 
     // 2. Kingpin Plate (седельно-опорная плита с шкворнем под пятак тягача)
     const kingpinZ = layout.kingpinZ;
@@ -3480,8 +3544,10 @@ export class CargoScene {
             }
 
             if (isDrifting) {
-              yawRate = yawRate * 0.4 - lateralSpeed * 0.32;
-              yawRate -= wheelSteer * 1.1 * Math.sign(forwardSpeed || 1);
+              yawRate = yawRate * 0.55 - lateralSpeed * 0.32;
+              if (Math.abs(wheelSteer) > 0.02) {
+                yawRate += Math.sign(wheelSteer) * Math.abs(forwardSpeed) * 0.1;
+              }
               if (this.keys.w) {
                 yawRate -= Math.sign(this.miniSteeringAngle || lateralSpeed || 1) * 0.45;
               }
@@ -3723,10 +3789,20 @@ export class CargoScene {
             const VMAX_REV = (coupled ? 22 : 28) / 3.6;
             const ACCEL = coupled ? 6.2 : 7.8;
             const BRAKE_ABS = coupled ? 8.0 : 9.5;
-            const BRAKE_HB = coupled ? 10.0 : 12.0;
             const COAST = coupled ? 0.55 : 0.4;
             this.isBraking = false;
             let activeBrakeMs2 = BRAKE_ABS;
+            const handbrake = !!this.keys.space;
+
+            // —— Bicycle-model: сцепление осей (0 = locked/slide, 1 = полный grip) ——
+            // Ручник блокирует ЗАД тягача → дрифт без прицепа / джекнайф со сцепкой.
+            // Источники: handbrake-cornering (CDC 2011), jackknife tractor-trailer (TRB/Chalmers).
+            let rearGrip = 1;
+            let frontGrip = 1;
+            if (handbrake && Math.abs(forwardSpeed) > 1.5) {
+              rearGrip = 0.05; // locked rear
+              frontGrip = coupled ? 0.85 : 0.95;
+            }
 
             if (this.keys.w && !this.keys.s) {
               if (forwardSpeed < -0.12) {
@@ -3735,57 +3811,120 @@ export class CargoScene {
                 forwardSpeed = Math.min(forwardSpeed + BRAKE_ABS * dt, 0);
               } else {
                 const ratio = THREE.MathUtils.clamp(forwardSpeed / VMAX, 0, 1);
-                const accel = ACCEL * Math.pow(1 - ratio, 0.45);
+                // С ручником газ крутит зад, но тяга слабее (spin)
+                const driveMul = handbrake ? (coupled ? 0.25 : 0.45) : 1;
+                const accel = ACCEL * driveMul * Math.pow(1 - ratio, 0.45);
                 forwardSpeed = Math.min(forwardSpeed + accel * dt, VMAX);
               }
             } else if (this.keys.s && !this.keys.w) {
-              if (forwardSpeed > 0.15) {
+              if (forwardSpeed > 0.15 && !handbrake) {
                 this.isBraking = true;
                 activeBrakeMs2 = BRAKE_ABS;
                 forwardSpeed = Math.max(forwardSpeed - BRAKE_ABS * dt, 0);
-              } else {
+              } else if (!handbrake) {
                 const ratio = THREE.MathUtils.clamp(-forwardSpeed / VMAX_REV, 0, 1);
                 const accel = (coupled ? 4.2 : 5.2) * (1 - ratio);
                 forwardSpeed = Math.max(forwardSpeed - accel * dt, -VMAX_REV);
               }
-            } else {
+            } else if (!handbrake) {
               if (forwardSpeed > 0) forwardSpeed = Math.max(forwardSpeed - COAST * dt, 0);
               else if (forwardSpeed < 0) forwardSpeed = Math.min(forwardSpeed + COAST * dt, 0);
             }
 
-            if (this.keys.space) {
+            if (handbrake) {
               this.isBraking = Math.abs(forwardSpeed) > 0.05;
-              activeBrakeMs2 = BRAKE_HB;
-              if (forwardSpeed > 0) forwardSpeed = Math.max(0, forwardSpeed - BRAKE_HB * dt);
-              else if (forwardSpeed < 0) forwardSpeed = Math.min(0, forwardSpeed + BRAKE_HB * dt);
+              // Ручник = блокировка задней оси, не полный стоп: лёгкий сброс скорости
+              const hbDecel = this.keys.w ? (coupled ? 1.6 : 2.2) : (coupled ? 3.5 : 4.5);
+              activeBrakeMs2 = hbDecel;
+              if (forwardSpeed > 0) forwardSpeed = Math.max(0, forwardSpeed - hbDecel * dt);
+              else if (forwardSpeed < 0) forwardSpeed = Math.min(0, forwardSpeed + hbDecel * dt);
             }
 
-            const steerSign = Math.abs(this.steeringAngle) > 0.05
+            if (Math.abs(this.steeringAngle) > 0.05) this._lastSteerSign = Math.sign(this.steeringAngle);
+            const steerSign = Math.abs(this.steeringAngle) > 0.04
               ? Math.sign(this.steeringAngle)
-              : (Math.abs(lateralSpeed) > 0.4 ? Math.sign(lateralSpeed) : 0);
-            if (this.keys.space && Math.abs(forwardSpeed) > 3 && steerSign !== 0) {
-              const hb = coupled ? 0.9 : 1.55;
-              lateralSpeed -= steerSign * Math.max(Math.abs(forwardSpeed), 6) * hb * dt;
+              : (Math.abs(lateralSpeed) > 0.35 ? Math.sign(lateralSpeed) : (this._lastSteerSign || 0));
+
+            const wheelbase = coupled ? 2.7 : 2.4;
+            const speedSteerLimit = 1 / (1 + Math.abs(forwardSpeed) / 48);
+            const wheelSteer = this.steeringAngle * 0.92 * speedSteerLimit;
+
+            // Кинематический yaw от передних колёс (bicycle)
+            let yawRate = 0;
+            if (Math.abs(forwardSpeed) > 0.04) {
+              yawRate = (forwardSpeed / wheelbase) * Math.tan(wheelSteer) * frontGrip;
+            } else if ((this.keys.w || this.keys.s) && Math.abs(wheelSteer) > 0.04) {
+              yawRate = (this.keys.s && !this.keys.w ? -1.4 : 1.4) / wheelbase * Math.tan(wheelSteer);
             }
-            if (this.isBraking && !this.keys.space && Math.abs(this.steeringAngle) > 0.1 && Math.abs(forwardSpeed) > 7) {
-              lateralSpeed -= Math.sign(this.steeringAngle) * Math.abs(forwardSpeed) * (coupled ? 0.28 : 0.45) * dt;
+
+            // Зад без сцепления → oversteer: кузов крутится В СТОРОНУ руля сильнее, зад уходит наружу
+            if (rearGrip < 0.3 && Math.abs(forwardSpeed) > 2) {
+              const dir = steerSign !== 0 ? steerSign : (this._lastSteerSign || 1);
+              const slip = (1 - rearGrip);
+              // Боковой slip наружу поворота (A=+1 влево → lateral отрицательный в нашей оси right)
+              lateralSpeed -= dir * Math.abs(forwardSpeed) * slip * (coupled ? 2.2 : 3.0) * dt;
+              // Yaw В ТУ ЖЕ сторону, что и руль (раньше был минус — кузов вставал обратно прямо)
+              yawRate += dir * Math.abs(forwardSpeed) * slip * (coupled ? 0.28 : 0.42);
+              if (this.keys.w) {
+                lateralSpeed *= 1 + 0.12 * dt;
+                yawRate += dir * (coupled ? 0.35 : 0.55);
+              }
+              // Со сцепкой: прицеп толкает седло → усиливает складывание в сторону заноса
+              if (coupled && this.containerGroup) {
+                let art = this.containerGroup.rotation.y - this.vehicleAngle;
+                art = Math.atan2(Math.sin(art), Math.cos(art));
+                yawRate += art * Math.abs(forwardSpeed) * 0.1;
+                if (Math.abs(art) > 0.05) {
+                  lateralSpeed -= Math.sign(art) * Math.abs(forwardSpeed) * 0.25 * dt;
+                }
+              }
+            } else {
+              // Обычный grip: лёгкий understeer/oversteer на газе/тормозе
+              if (this.isBraking && !handbrake && Math.abs(this.steeringAngle) > 0.1 && Math.abs(forwardSpeed) > 7) {
+                lateralSpeed -= Math.sign(this.steeringAngle) * Math.abs(forwardSpeed) * (coupled ? 0.3 : 0.5) * dt;
+              }
+              if (this.keys.w && !handbrake && Math.abs(this.steeringAngle) > 0.28 && forwardSpeed > 12) {
+                lateralSpeed -= Math.sign(this.steeringAngle) * forwardSpeed * (coupled ? 0.16 : 0.26) * dt;
+              }
             }
-            if (this.keys.w && !this.keys.space && Math.abs(this.steeringAngle) > 0.32 && forwardSpeed > 14) {
-              lateralSpeed -= Math.sign(this.steeringAngle) * forwardSpeed * (coupled ? 0.14 : 0.24) * dt;
-            }
-            const latCap = Math.max(coupled ? 7 : 11, Math.abs(forwardSpeed) * (coupled ? 0.75 : 1.1));
+
+            const latCap = Math.max(coupled ? 8 : 12, Math.abs(forwardSpeed) * (coupled ? 0.9 : 1.2));
             lateralSpeed = THREE.MathUtils.clamp(lateralSpeed, -latCap, latCap);
 
             this.isDrifting =
-              (this.keys.space && Math.abs(forwardSpeed) > 4) ||
-              Math.abs(lateralSpeed) > (coupled ? 2.0 : 3.2);
+              rearGrip < 0.3 ||
+              Math.abs(lateralSpeed) > (coupled ? 1.8 : 2.6);
+
             if (this.isDrifting) {
-              lateralSpeed *= Math.exp(-(coupled ? 1.2 : 0.8) * dt);
-              if (this.keys.w) lateralSpeed *= 1 + 0.14 * dt;
-              else if (!this.keys.space) lateralSpeed *= Math.exp(-1.7 * dt);
+              const latDamp = rearGrip < 0.3 ? (coupled ? 0.35 : 0.25) : (coupled ? 0.7 : 0.5);
+              lateralSpeed *= Math.exp(-latDamp * dt);
+              if (!handbrake && !this.keys.w) lateralSpeed *= Math.exp(-1.4 * dt);
             } else {
               const grip = (coupled ? 6.5 : 8.5) + Math.min(10, Math.abs(forwardSpeed) * 0.1);
               lateralSpeed *= Math.exp(-grip * dt);
+            }
+
+            // В дрифте: yaw от заноса ДОБАВЛЯЕТСЯ к повороту кузова, не вычитает руль
+            if (this.isDrifting) {
+              yawRate = yawRate * 0.85 - lateralSpeed * (coupled ? 0.2 : 0.3);
+              // Лёгкая помощь рулём в сторону заноса (не противодействие)
+              if (handbrake && Math.abs(wheelSteer) > 0.02) {
+                yawRate += Math.sign(wheelSteer) * Math.abs(forwardSpeed) * 0.08;
+              }
+            }
+            yawRate = THREE.MathUtils.clamp(yawRate, coupled ? -2.6 : -3.4, coupled ? 2.6 : 3.4);
+
+            if (this.isTrailerCoupled && this.containerGroup && this.containerW) {
+                let diffAngle = this.containerGroup.rotation.y - this.vehicleAngle;
+                diffAngle = Math.atan2(Math.sin(diffAngle), Math.cos(diffAngle));
+                // Со сцепкой разрешаем сильное складывание именно в дрифте (джекнайф ~65°)
+                const maxJackknife = this.isDrifting ? 1.15 : 0.95;
+                if (Math.abs(diffAngle) >= maxJackknife) {
+                  if (diffAngle > 0 && yawRate < 0) yawRate *= 0.15;
+                  else if (diffAngle < 0 && yawRate > 0) yawRate *= 0.15;
+                } else if (!this.isDrifting && Math.abs(diffAngle) > 0.78 && diffAngle * yawRate < 0) {
+                    yawRate *= 0.45;
+                }
             }
 
             this.vehicleVelocity.copy(heading).multiplyScalar(forwardSpeed).add(right.clone().multiplyScalar(lateralSpeed));
@@ -3794,35 +3933,6 @@ export class CargoScene {
             if (this._truckLongAccelSm === undefined) this._truckLongAccelSm = 0;
             this._truckLongAccelSm += (rawLongAccel - this._truckLongAccelSm) * Math.min(1, 8 * dt);
             const longAccel = this._truckLongAccelSm;
-
-            const wheelbase = coupled ? 2.7 : 2.4;
-            const speedSteerLimit = 1 / (1 + Math.abs(forwardSpeed) / (this.isDrifting ? 70 : 48));
-            const wheelSteer = this.steeringAngle * (this.isDrifting ? 0.7 : 0.92) * speedSteerLimit;
-            let yawSpeed = forwardSpeed;
-            if (Math.abs(forwardSpeed) < 0.2 && (this.keys.w || this.keys.s) && Math.abs(wheelSteer) > 0.04) {
-              yawSpeed = this.keys.s && !this.keys.w ? -1.4 : 1.4;
-            }
-            let yawRate = 0;
-            if (Math.abs(yawSpeed) > 0.04) {
-              yawRate = (yawSpeed / wheelbase) * Math.tan(wheelSteer);
-            }
-            if (this.isDrifting) {
-              yawRate = yawRate * 0.48 - lateralSpeed * (coupled ? 0.2 : 0.3);
-              yawRate -= wheelSteer * 0.75 * Math.sign(forwardSpeed || 1);
-            }
-            yawRate = THREE.MathUtils.clamp(yawRate, -2.8, 2.8);
-
-            if (this.isTrailerCoupled && this.containerGroup && this.containerW) {
-                let diffAngle = this.containerGroup.rotation.y - this.vehicleAngle;
-                diffAngle = Math.atan2(Math.sin(diffAngle), Math.cos(diffAngle));
-                const maxJackknife = 0.95;
-                if (Math.abs(diffAngle) >= maxJackknife) {
-                  if (diffAngle > 0 && yawRate < 0) yawRate *= 0.12;
-                  else if (diffAngle < 0 && yawRate > 0) yawRate *= 0.12;
-                } else if (!this.isDrifting && Math.abs(diffAngle) > 0.78 && diffAngle * yawRate < 0) {
-                    yawRate *= 0.45;
-                }
-            }
 
             this.vehicleAngle += yawRate * dt;
             heading.set(Math.sin(this.vehicleAngle), Math.cos(this.vehicleAngle));
@@ -3905,7 +4015,8 @@ export class CargoScene {
                     .add(this.truckCabin.position);
                 
                 const axleZ = trailerAxleZ(this, sz);
-                const L = (sz - 0.3) - axleZ;
+                const kingpinZ = trailerKingpinZ(this, sz);
+                const L = trailerHitchLength(this, sz);
                 
                 // Initialize trailer axles position based on current containerGroup world position to prevent teleporting
                 if (!this.trailerAxlesWorldPos) {
@@ -3927,6 +4038,9 @@ export class CargoScene {
                 this._prevHitchPos = null;
                 // If decoupled, check collision between cab and trailer in 2D XZ space!
                 if (this.containerW && this.containerL) {
+                    if (this._uncoupleGrace > 0) {
+                      this._uncoupleGrace = Math.max(0, this._uncoupleGrace - dt);
+                    } else {
                     const sx = this.containerW / 100;
                     const sz = this.containerL / 100;
                     
@@ -3964,12 +4078,22 @@ export class CargoScene {
                         const localZ = dx * Math.sin(-trailYaw) + dz * Math.cos(-trailYaw);
                         
                         const margin = 0.05;
-                        if (localX >= -margin && localX <= sx + margin && localZ >= -margin && localZ <= sz + margin) {
+                        // Коллизия по всей раме до шкворня (включая «шею»), карман только у седла
+                        const hitchZ = trailerKingpinZ(this, sz);
+                        const zEnd = hitchZ;
+                        const inHitchPocket =
+                          localZ > hitchZ - 0.85 &&
+                          localZ < hitchZ + 0.45 &&
+                          localX > sx / 2 - 0.55 &&
+                          localX < sx / 2 + 0.55;
+                        if (inHitchPocket) continue;
+
+                        if (localX >= -margin && localX <= sx + margin && localZ >= -margin && localZ <= zEnd + margin) {
                             // Collision detected!
                             const distLeft = localX - (-margin);
                             const distRight = (sx + margin) - localX;
                             const distBack = localZ - (-margin);
-                            const distFront = (sz + margin) - localZ;
+                            const distFront = (zEnd + margin) - localZ;
                             
                             const minDist = Math.min(distLeft, distRight, distBack, distFront);
                             
@@ -4015,8 +4139,10 @@ export class CargoScene {
                             break; // resolve one point per frame
                         }
                     }
+                    } // end uncoupleGrace else
                     
                     // Slide decoupled trailer from momentum (constrained by tires - rolls forward/back, no sideways floating)
+                    if (!this.trailerVelocity2D) this.trailerVelocity2D = new THREE.Vector2(0, 0);
                     if (this.trailerVelocity2D.lengthSq() > 0.0001) {
                         const trailerHeading = new THREE.Vector2(Math.sin(this.containerGroup.rotation.y), Math.cos(this.containerGroup.rotation.y));
                         const trailerRight = new THREE.Vector2(-Math.cos(this.containerGroup.rotation.y), Math.sin(this.containerGroup.rotation.y));
@@ -4037,10 +4163,10 @@ export class CargoScene {
 
             // 6. Skid marks!
             // Generate skid marks when drifting or braking
-            if ((this.isBraking || this.isDrifting) && speed > 2.5) {
-                const smokeIntensity = THREE.MathUtils.clamp((speed - 2.5) / 14 + (this.isDrifting ? 0.25 : 0), 0, 1);
+            if ((this.isBraking || this.isDrifting) && speed > 1.8) {
+                const smokeIntensity = THREE.MathUtils.clamp((speed - 1.8) / 12 + (this.isDrifting ? 0.35 : 0.1), 0, 1);
                 this._tireSqueal = Math.max(this._tireSqueal, smokeIntensity);
-                const smokeChanceRear = 0.18 + 0.35 * smokeIntensity;
+                const smokeChanceRear = 0.22 + 0.4 * smokeIntensity;
                 const wheels = [];
                 // Add truck wheels
                 wheels.push({ key: 'L_front', pos: new THREE.Vector3(0.93, -1.0, 1.74).applyQuaternion(this.truckCabin.quaternion).add(this.truckCabin.position) });
@@ -4051,6 +4177,7 @@ export class CargoScene {
                 // Add trailer wheels if coupled
                 if (this.isTrailerCoupled && this.containerW && this.containerL) {
                     const sx = this.containerW / 100;
+                    const sz = this.containerL / 100;
                     const trailerAngle = this.containerGroup.rotation.y;
                     const axleZ = trailerAxleZ(this, sz);
                     wheels.push({ key: 'TL_rear', pos: new THREE.Vector3(0.22, -1.0, axleZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), trailerAngle).add(this.containerGroup.position) });
@@ -4129,7 +4256,15 @@ export class CargoScene {
                 const brakeHint = braking
                   ? ` | Торм. путь ~${stopM.toFixed(0)} м`
                   : (kmh > 15 ? ` | Путь ABS ~${stopM.toFixed(0)} м` : '');
-                const modeText = this.keys.space ? ' [РУЧНИК]' : (braking ? ' [ТОРМОЖЕНИЕ]' : '');
+                let artDeg = 0;
+                if (coupled && this.containerGroup) {
+                  let art = this.containerGroup.rotation.y - this.vehicleAngle;
+                  art = Math.atan2(Math.sin(art), Math.cos(art));
+                  artDeg = Math.round(Math.abs(art) * 180 / Math.PI);
+                }
+                const modeText = this.isDrifting
+                  ? (coupled ? ` [ДЖЕКНАЙФ ${artDeg}°]` : ' [ДРИФТ]')
+                  : (this.keys.space ? ' [РУЧНИК]' : (braking ? ' [ТОРМОЖЕНИЕ]' : ''));
                 const throttle = this.keys.w ? 1 : 0;
                 const brake = this.keys.space ? 1 : 0;
                 const speedMs = (kmh || 0) / 3.6;
@@ -4137,7 +4272,7 @@ export class CargoScene {
                 const tach = THREE.MathUtils.clamp((rpm - 800) / 5000, 0, 1);
                 const tachBar = '<span style="display:inline-block;width:70px;height:6px;background:#0f172a;border-radius:3px;vertical-align:middle;margin-left:8px;"><span style="display:block;height:100%;width:' + Math.round(tach * 100) + '%;background:#22c55e;border-radius:3px;"></span></span>';
                 pill.innerHTML = `🚚 Тягач MAN | ${kmh} км/ч${modeText}${brakeHint} | RPM ${Math.round(rpm)}${tachBar} | [V]`;
-                pill.style.background = this.keys.space ? '#dc2626' : (braking ? '#b45309' : '#2563eb');
+                pill.style.background = this.isDrifting ? '#dc2626' : (this.keys.space ? '#b45309' : (braking ? '#b45309' : '#2563eb'));
             }
             
             // Follow camera smoothly while allowing mouse rotation via OrbitControls
@@ -4246,50 +4381,76 @@ export class CargoScene {
     if (this.isTrailerCoupled) {
         this.isTrailerCoupled = false;
         this._prevHitchPos = null;
-        if (this.vehicleVelocity) {
-            this.trailerVelocity2D = new THREE.Vector2(this.vehicleVelocity.x, this.vehicleVelocity.y);
+        this.trailerAxlesWorldPos = null;
+
+        // Развести тягач и прицеп: иначе кабина остаётся внутри кузова и коллизия «приклеивает».
+        const sx = this.containerW / 100;
+        const sz = this.containerL / 100;
+        const kingpinZ = trailerKingpinZ(this, sz);
+        this.containerGroup.updateMatrixWorld(true);
+        this.truckCabin.updateMatrixWorld(true);
+
+        const hitchOnTrailer = new THREE.Vector3(sx / 2, 0, kingpinZ)
+          .applyMatrix4(this.containerGroup.matrixWorld);
+        const cabHitch = new THREE.Vector3(0, 0, -1.5)
+          .applyMatrix4(this.truckCabin.matrixWorld);
+        const sep = new THREE.Vector3(cabHitch.x - hitchOnTrailer.x, 0, cabHitch.z - hitchOnTrailer.z);
+        const heading = new THREE.Vector3(Math.sin(this.vehicleAngle || 0), 0, Math.cos(this.vehicleAngle || 0));
+        let push = heading.clone();
+        if (sep.lengthSq() > 0.01 && sep.dot(heading) < 0) push.copy(sep).normalize();
+        const clearDist = 2.8;
+        const need = clearDist - Math.max(0, sep.dot(push));
+        if (need > 0) {
+          this.truckCabin.position.x += push.x * need;
+          this.truckCabin.position.z += push.z * need;
         }
-        this.showCouplingMessage("Прицеп отцеплен!", "#f39c12");
+
+        this.trailerVelocity2D = new THREE.Vector2(0, 0);
+        if (this.vehicleVelocity) this.vehicleVelocity.multiplyScalar(0.85);
+        this._uncoupleGrace = 0.6;
+        this.showCouplingMessage("Прицеп отцеплен! Отъезжайте вперёд.", "#f39c12");
     } else {
         const sx = this.containerW / 100;
         const sz = this.containerL / 100;
-        
-        // Trailer hitch point (kingpin at the bottom of the trailer chassis Y=-0.20)
-        const trailerHitchWorld = new THREE.Vector3(sx/2, -0.20, sz - 0.3)
+        const kingpinZ = trailerKingpinZ(this, sz);
+
+        this.containerGroup.updateMatrixWorld(true);
+        this.truckCabin.updateMatrixWorld(true);
+
+        // Горизонтальная дистанция: Y седла и шкворня разные по дизайну модели
+        const trailerHitchWorld = new THREE.Vector3(sx / 2, 0, kingpinZ)
             .applyMatrix4(this.containerGroup.matrixWorld);
-            
-        // Cab fifth wheel point (mounted on top of the truck chassis Y=1.05)
-        const cabHitchWorld = new THREE.Vector3(0, 1.05, -1.5)
+        const cabHitchWorld = new THREE.Vector3(0, 0, -1.5)
             .applyMatrix4(this.truckCabin.matrixWorld);
-            
-        const dist = trailerHitchWorld.distanceTo(cabHitchWorld);
-        
-        if (dist < 3.5) { // 3.5 meters coupling radius
+
+        const dist = Math.hypot(
+          trailerHitchWorld.x - cabHitchWorld.x,
+          trailerHitchWorld.z - cabHitchWorld.z
+        );
+
+        if (dist < 4.0) {
             this.isTrailerCoupled = true;
-            
-            // Instantly align trailer rotation with cab's rotation to prevent sideways/backwards glitches
+            this._uncoupleGrace = 0;
+
+            // Всегда соосно: иначе оси по курсу кабины, а pose — по старому yaw прицепа → рывок
             this.containerGroup.rotation.y = this.vehicleAngle;
-            
-            // Calculate exact world position of the fifth wheel (hitch)
+
             const hitchPos2D = new THREE.Vector3(cabHitchWorld.x, -1.0, cabHitchWorld.z);
-            
-            // Calculate trailer direction vector
-            const axleZ = trailerAxleZ(this, sz);
-            const L = (sz - 0.3) - axleZ;
-            const headingDir = new THREE.Vector3(Math.sin(this.vehicleAngle), 0, Math.cos(this.vehicleAngle)).normalize();
-            
-            // Set axles world position exactly L meters behind the hitch along the cab's heading
+            const L = trailerHitchLength(this, sz);
+            const headingDir = new THREE.Vector3(
+              Math.sin(this.vehicleAngle), 0, Math.cos(this.vehicleAngle)
+            ).normalize();
+
             this.trailerAxlesWorldPos = hitchPos2D.clone().sub(headingDir.multiplyScalar(L));
             this._prevHitchPos = hitchPos2D.clone();
-            
-            // Correct containerGroup position based on axles (local axles Y offset -1.25 to raise trailer body)
-            const R_localAxles = new THREE.Vector3(sx/2, -1.25, axleZ)
-                .applyAxisAngle(new THREE.Vector3(0, 1, 0), this.vehicleAngle);
-            this.containerGroup.position.copy(this.trailerAxlesWorldPos).sub(R_localAxles);
-            
+            poseTrailerOnHitch(this, hitchPos2D, L, sx, sz);
+
             this.showCouplingMessage("Прицеп успешно прицеплен!", "#2ecc71");
         } else {
-            this.showCouplingMessage("Слишком далеко! Подъедьте задом кабины к передней части прицепа (< 3.5м)", "#e74c3c");
+            this.showCouplingMessage(
+              `Слишком далеко (${dist.toFixed(1)} м). Подъедьте седлом к шкворню (< 4 м)`,
+              "#e74c3c"
+            );
         }
     }
   }

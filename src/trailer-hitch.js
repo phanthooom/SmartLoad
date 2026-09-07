@@ -1,38 +1,43 @@
 import * as THREE from 'three';
 
-/** z=0 — задние двери, z=sz — седло/тягач. Короткие кузова: оси сзади, не под кабиной. */
+/** z=0 — задние двери, z=sz — перед кузова. Короткие кузова: шея, чтобы оси не лезли под тягач. */
 export function trailerLayout(sz) {
-  const kingpinZ = Math.max(sz - 0.3, 0.8);
+  const neck = sz < 9 ? 1.7 : 0;
+  const kingpinZ = sz + neck - 0.3;
   let axleZs;
   if (sz < 4.2) {
-    axleZs = [Math.min(1.05, Math.max(0.75, sz * 0.32))];
+    axleZs = [Math.max(0.9, Math.min(1.15, sz * 0.28))];
   } else if (sz < 9) {
-    axleZs = [1.15, 2.5];
+    axleZs = [1.05, 2.4];
   } else {
     axleZs = [1.5, 2.9, 4.3];
   }
 
-  const minGap = sz < 9 ? 1.85 : 1.4;
-  const maxAxleZ = kingpinZ - minGap;
-  const overflow = axleZs[axleZs.length - 1] - maxAxleZ;
-  if (overflow > 0) {
-    axleZs = axleZs.map((z) => z - overflow);
-    if (axleZs[0] < 0.7) {
-      const bump = 0.7 - axleZs[0];
-      axleZs = axleZs.map((z) => z + bump);
-      while (axleZs.length > 1 && axleZs[axleZs.length - 1] > maxAxleZ) axleZs.pop();
-    }
-  }
+  const truckRearZ = kingpinZ - 0.82;
+  const maxAxleZ = truckRearZ - 1.6;
+  while (axleZs.length > 1 && axleZs[axleZs.length - 1] > maxAxleZ) axleZs.pop();
+  if (axleZs[0] > maxAxleZ) axleZs[0] = Math.max(0.85, maxAxleZ);
 
   const axleCenterZ = axleZs.reduce((s, z) => s + z, 0) / axleZs.length;
   let landingZ = kingpinZ - 1.65;
   if (landingZ < axleZs[axleZs.length - 1] + 0.7) landingZ = null;
-  return { axleZs, axleCenterZ, kingpinZ, landingZ };
+  return { axleZs, axleCenterZ, kingpinZ, landingZ, neck };
 }
 
 export function trailerAxleZ(scene, sz) {
   if (scene?.trailerAxleCenterZ != null) return scene.trailerAxleCenterZ;
   return trailerLayout(sz).axleCenterZ;
+}
+
+export function trailerKingpinZ(scene, sz) {
+  if (scene?.trailerLayoutData?.kingpinZ != null) return scene.trailerLayoutData.kingpinZ;
+  return trailerLayout(sz).kingpinZ;
+}
+
+export function trailerHitchLength(scene, sz) {
+  const kingpinZ = trailerKingpinZ(scene, sz);
+  const axleZ = trailerAxleZ(scene, sz);
+  return Math.max(1.2, kingpinZ - axleZ);
 }
 
 export function stepCoupledTrailer(scene, hitchPos, L, sx, sz, dt) {
@@ -53,10 +58,13 @@ export function stepCoupledTrailer(scene, hitchPos, L, sx, sz, dt) {
 
   const hy = scene.containerGroup.rotation.y;
   const tHead = new THREE.Vector3(Math.sin(hy), 0, Math.cos(hy));
-  const tRight = new THREE.Vector3(-Math.cos(hy), 0, Math.sin(hy));
+  // Прицеп катится по своей колее: только продольная составляющая движения седла.
+  // Боковой сдвиг седла НЕ тащит оси — так растёт угол складывания (джекнайф).
   scene.trailerAxlesWorldPos.addScaledVector(tHead, hitchDelta.dot(tHead));
+  // Чуть скользит только при сильном дрифте (мокрый лёд), иначе оси держат.
   if (scene.isDrifting) {
-    scene.trailerAxlesWorldPos.addScaledVector(tRight, hitchDelta.dot(tRight) * 0.28);
+    const tRight = new THREE.Vector3(-Math.cos(hy), 0, Math.sin(hy));
+    scene.trailerAxlesWorldPos.addScaledVector(tRight, hitchDelta.dot(tRight) * 0.08);
   }
 
   const toHitch = new THREE.Vector3(
@@ -128,6 +136,10 @@ function worldToYawLocal(wx, wz, originX, originZ, yaw) {
   return { x: dx * c - dz * s, z: dx * s + dz * c };
 }
 
+function chassisLength(scene, sz) {
+  return trailerKingpinZ(scene, sz);
+}
+
 function coupledCabTrailerOverlaps(scene, sx, sz) {
   if (!scene.truckCabin || !scene.containerGroup) return false;
   const cabX = scene.truckCabin.position.x;
@@ -137,6 +149,8 @@ function coupledCabTrailerOverlaps(scene, sx, sz) {
   const cabYaw = scene.vehicleAngle;
   const trailYaw = scene.containerGroup.rotation.y;
   const margin = 0.05;
+  const zEnd = chassisLength(scene, sz);
+  const hitchZ = zEnd;
 
   const cabinPts = [
     [1.22, 2.85], [-1.22, 2.85],
@@ -147,8 +161,9 @@ function coupledCabTrailerOverlaps(scene, sx, sz) {
   for (const [lx, lz] of cabinPts) {
     const w = cabPointWorld(scene, lx, lz);
     const t = worldToYawLocal(w.x, w.z, trailX, trailZ, trailYaw);
-    if (t.x > -margin && t.x < sx + margin && t.z > -margin && t.z < sz + margin) {
-      if (t.z > sz - 0.55 && t.x > 0.35 && t.x < sx - 0.35) continue;
+    if (t.x > -margin && t.x < sx + margin && t.z > -margin && t.z < zEnd + margin) {
+      // Карман седла у шкворня — не считаем пересечением
+      if (t.z > hitchZ - 0.85 && t.z < hitchZ + 0.35 && t.x > sx / 2 - 0.55 && t.x < sx / 2 + 0.55) continue;
       return true;
     }
   }
@@ -157,10 +172,10 @@ function coupledCabTrailerOverlaps(scene, sx, sz) {
   const cabZMin = -0.52;
   const cabZMax = 3.12;
   const trailerPts = [
-    [0.06, sz - 0.06], [sx - 0.06, sz - 0.06],
-    [0.06, sz - 0.9], [sx - 0.06, sz - 0.9],
-    [0.06, sz - 1.8], [sx - 0.06, sz - 1.8],
-    [0.06, sz - 2.6], [sx - 0.06, sz - 2.6],
+    [0.06, Math.max(0.06, zEnd - 0.06)], [sx - 0.06, Math.max(0.06, zEnd - 0.06)],
+    [0.06, Math.max(0.06, zEnd - 0.9)], [sx - 0.06, Math.max(0.06, zEnd - 0.9)],
+    [0.06, Math.max(0.06, sz - 0.06)], [sx - 0.06, Math.max(0.06, sz - 0.06)],
+    [0.06, Math.max(0.06, sz - 1.8)], [sx - 0.06, Math.max(0.06, sz - 1.8)],
   ];
   for (const [lx, lz] of trailerPts) {
     const w = trailPointWorld(scene, lx, lz);
@@ -171,7 +186,8 @@ function coupledCabTrailerOverlaps(scene, sx, sz) {
 }
 
 export function resolveCoupledCabTrailerOverlap(scene, hitchPos, L, sx, sz, dt) {
-  const MAX_ART = 0.95;
+  // В дрифте/джекнайфе угол до ~66°, иначе ~54°
+  const MAX_ART = scene.isDrifting ? 1.15 : 0.95;
   let art = scene.containerGroup.rotation.y;
   let diff = Math.atan2(Math.sin(art - scene.vehicleAngle), Math.cos(art - scene.vehicleAngle));
   const startDiff = diff;
@@ -181,13 +197,15 @@ export function resolveCoupledCabTrailerOverlap(scene, hitchPos, L, sx, sz, dt) 
     diff = clamped;
   }
 
-  if (scene.isDrifting || Math.abs(diff) < 0.72) return Math.abs(startDiff - diff);
+  // В дрифте тоже выталкиваем — иначе кабина клиппится в кузов
+  if (!scene.isDrifting && Math.abs(diff) < 0.72) return Math.abs(startDiff - diff);
 
   let hit = coupledCabTrailerOverlaps(scene, sx, sz);
   if (!hit) return Math.abs(startDiff - diff);
 
-  const step = Math.max(0.01, 0.55 * dt);
-  for (let i = 0; i < 6 && hit; i++) {
+  const step = Math.max(0.01, (scene.isDrifting ? 0.75 : 0.55) * dt);
+  const iters = scene.isDrifting ? 8 : 6;
+  for (let i = 0; i < iters && hit; i++) {
     if (Math.abs(diff) < 0.06) break;
     diff -= Math.sign(diff) * step;
     setTrailerArticulation(scene, hitchPos, L, sx, sz, scene.vehicleAngle + diff);
