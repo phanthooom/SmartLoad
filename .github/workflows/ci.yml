@@ -23,8 +23,12 @@ jobs:
           node-version: 22
           cache: npm
 
+      # npm ci was retried after regenerating the lockfile (see commit 22cd631) and still
+      # failed on CI's linux runner over optional platform-specific deps (rolldown/vite
+      # native bindings) that a Windows-generated lockfile doesn't fully capture. Already
+      # tried pinning npm to match (ba90bb6) — same failure. npm install is the workaround.
       - name: Install
-        run: npm ci
+        run: npm install
 
       - name: Build
         run: npm run build
