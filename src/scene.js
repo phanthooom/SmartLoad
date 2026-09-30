@@ -117,11 +117,14 @@ export class CargoScene {
     this.attachedCargoMesh = null;
 
     window.addEventListener('keydown', (e) => {
-        if (e.key === 'Shift') {
+        if (e.ctrlKey && e.code === 'Backquote') {
             if (e.repeat) return;
             if (this.draggedMesh) return;
             const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
             if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+            const sceneView = document.getElementById('view-scene');
+            if (!this.isGameMode && !sceneView?.classList.contains('active')) return;
+            e.preventDefault();
             this.toggleGameMode();
             return;
         }
@@ -197,7 +200,7 @@ export class CargoScene {
         🚚 Тягач MAN [Клик / Нажмите V]
       </div>
       <div style="font-size: 11px; opacity: 0.95;">
-        [W/A/S/D] Вождение | [Space] Ручник | [V] Тягач/вилы | [G] Сцепка | [Q/E] Вилы | [F] Сброс груза | [Shift] Выход
+        [W/A/S/D] Вождение | [Space] Ручник | [V] Тягач/вилы | [G] Сцепка | [Q/E] Вилы | [F] Сброс груза | [Ctrl+\`] Выход
       </div>
     `;
     document.body.appendChild(this.instructionsEl);
@@ -216,16 +219,6 @@ export class CargoScene {
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp.bind(this));
     this.renderer.domElement.addEventListener('pointercancel', this.onPointerUp.bind(this));
 
-    const gameOverlay = document.getElementById('game-mode-overlay');
-    if (gameOverlay) {
-      gameOverlay.style.pointerEvents = 'auto';
-      gameOverlay.style.cursor = 'pointer';
-      gameOverlay.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!this.isGameMode) this.toggleGameMode();
-      });
-    }
 
     // Use ResizeObserver for responsive canvas updates during CSS transitions
     const resizeObserver = new ResizeObserver(() => {
@@ -962,6 +955,10 @@ export class CargoScene {
           this.forklift = this._createForkliftMesh();
           this.scene.add(this.forklift);
         }
+        if (!this.miniCooper) {
+          this.miniCooper = this._createMiniCooperMesh();
+          this.scene.add(this.miniCooper);
+        }
 
         const pill = document.getElementById('vehicle-switch-pill');
         if (pill) {
@@ -1270,7 +1267,6 @@ export class CargoScene {
   }
 
   createContainer(w, h, l, type = '', kind = null) {
-    console.log("createContainer called with:", w, h, l, type, kind);
 
     // После игрового режима группа может стоять далеко в мире — сначала вернуть в редактор.
     if (this.isGameMode) {
@@ -2982,14 +2978,20 @@ export class CargoScene {
       this.forklift = this._createForkliftMesh();
       this.scene.add(this.forklift);
     }
-
-    if (type) {
-      this.currentVehicle = type === 'mini' ? 'truck' : type;
-    } else {
-      this.currentVehicle = this.currentVehicle === 'truck' ? 'forklift' : 'truck';
+    if (!this.miniCooper) {
+      this.miniCooper = this._createMiniCooperMesh();
+      this.scene.add(this.miniCooper);
     }
 
-    if (this.miniCooper) this.miniCooper.visible = false;
+    const cycle = ['truck', 'mini', 'forklift'];
+    if (type) {
+      this.currentVehicle = type;
+    } else {
+      const idx = cycle.indexOf(this.currentVehicle);
+      this.currentVehicle = cycle[(idx + 1) % cycle.length];
+    }
+
+    if (this.miniCooper) this.miniCooper.visible = (this.currentVehicle === 'mini');
     if (this.forklift) this.forklift.visible = (this.currentVehicle === 'forklift');
     if (this.currentVehicle !== 'forklift') this._setForkTargetMesh(null);
 

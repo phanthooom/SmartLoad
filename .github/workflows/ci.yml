@@ -23,9 +23,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # package-lock.json is out of sync for optional wasm deps; npm install still builds.
       - name: Install
-        run: npm install
+        run: npm ci
 
       - name: Build
         run: npm run build

@@ -16,7 +16,7 @@ export function trailerLayout(sz) {
   const truckRearZ = kingpinZ - 0.82;
   const maxAxleZ = truckRearZ - 1.6;
   while (axleZs.length > 1 && axleZs[axleZs.length - 1] > maxAxleZ) axleZs.pop();
-  if (axleZs[0] > maxAxleZ) axleZs[0] = Math.max(0.85, maxAxleZ);
+  if (axleZs[0] > maxAxleZ) axleZs[0] = Math.max(0.3, Math.min(0.85, maxAxleZ));
 
   const axleCenterZ = axleZs.reduce((s, z) => s + z, 0) / axleZs.length;
   let landingZ = kingpinZ - 1.65;

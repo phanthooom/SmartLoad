@@ -4,6 +4,7 @@ import {
   downloadJson,
   sanitizeFilename,
 } from './projects.js';
+import { escapeHtml } from './utils.js';
 
 /** Wire project save/load, sidebar toggle, and scene toolbar fixes into UI. */
 export function initProjectFeatures(ui) {
@@ -355,10 +356,3 @@ export function attachProjectMethods(UIClass) {
   };
 }
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}

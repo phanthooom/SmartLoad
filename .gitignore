@@ -23,6 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+.playwright-mcp/
+
 # One-off inspect/patch scripts
 scratch/
 patch_scene.cjs

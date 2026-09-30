@@ -81,7 +81,13 @@ export class ProjectStore {
   }
 
   _write(list) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      return true;
+    } catch (e) {
+      console.error('Не удалось сохранить проекты в localStorage:', e);
+      return false;
+    }
   }
 
   getActiveId() {

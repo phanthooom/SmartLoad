@@ -1,6 +1,7 @@
 import { Packer } from './packer.js';
 import { attachProjectMethods, initProjectFeatures } from './project-ui.js';
 import { trailerLayout } from './trailer-hitch.js';
+import { escapeHtml } from './utils.js';
 
 export class UI {
   constructor(sceneObj) {
@@ -71,6 +72,7 @@ export class UI {
       clearTimeout(inactivityTimer);
       if (localStorage.getItem('smartload_auth') === 'true') {
         inactivityTimer = setTimeout(() => {
+          this.saveCurrentProjectSilent?.();
           localStorage.removeItem('smartload_auth');
           window.location.reload();
         }, timeout);
@@ -129,10 +131,8 @@ export class UI {
     pinBoxes.forEach(b => enteredCode += b.value);
     
     const expectedCode = '0000';
-    const now = new Date();
-    const timeCode = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
 
-    if (enteredCode === expectedCode || enteredCode === timeCode) {
+    if (enteredCode === expectedCode) {
       localStorage.setItem('smartload_auth', 'true');
       loginScreen.style.opacity = '0';
       setTimeout(() => {
@@ -730,7 +730,7 @@ export class UI {
       
       tr.innerHTML = `
         <td><div class="color-dot" style="background-color: ${c.color}"></div></td>
-        <td><strong>${c.name}</strong></td>
+        <td><strong>${escapeHtml(c.name)}</strong></td>
         <td>${c.qty} шт</td>
         <td>${c.l*10} x ${c.w*10} x ${c.h*10}</td>
         <td>${c.weight} кг</td>
@@ -985,7 +985,7 @@ export class UI {
                     <svg viewBox="0 0 24 24" width="16" height="16" stroke="white" stroke-width="2" fill="none"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
                  </div>
                  <div style="flex: 1; overflow: hidden;">
-                    <div style="font-weight: 600; font-size: 0.85rem; color: var(--text-main); margin-bottom: 2px;">${index + 1}. ${c.name}</div>
+                    <div style="font-weight: 600; font-size: 0.85rem; color: var(--text-main); margin-bottom: 2px;">${index + 1}. ${escapeHtml(c.name)}</div>
                     <div style="font-size: 0.75rem; color: var(--text-muted);">${c.l*10} x ${c.w*10} x ${c.h*10} мм, ${c.weight} кг, ${c.qty} шт</div>
                     <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; color: #94a3b8;">
                        <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" style="cursor: pointer;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
@@ -1148,7 +1148,7 @@ export class UI {
             <td style="font-weight: 700; color: #2563eb;">#${item.globalIndex}</td>
             <td>
               <span class="manifest-swatch" style="background: ${item.color || '#3b82f6'};"></span>
-              <strong>${item.name || 'Груз'}</strong>
+              <strong>${escapeHtml(item.name || 'Груз')}</strong>
             </td>
             <td>${item.w} × ${item.h} × ${item.l} см</td>
             <td>${item.weight || 0} кг</td>

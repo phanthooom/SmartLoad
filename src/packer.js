@@ -41,8 +41,19 @@ export class Packer {
       const packedInPallet = palletPacker._packStandard(remainingItems, palletW, palletH, palletL, []);
       
       if (packedInPallet.length === 0) {
-        // Item is too big for a pallet, pack it directly into container later
-        const tooBig = remainingItems.shift();
+        // Find the item that genuinely can't fit an empty pallet alone (any rotation);
+        // it isn't always remainingItems[0] — a smaller item's shape can block placement too.
+        const fitsAlone = (item) => {
+          const rots = item.rotatable ? [
+            [item.w, item.h, item.l], [item.w, item.l, item.h],
+            [item.h, item.w, item.l], [item.h, item.l, item.w],
+            [item.l, item.w, item.h], [item.l, item.h, item.w],
+          ] : [[item.w, item.h, item.l]];
+          return rots.some(([w, h, l]) => w <= palletW && h <= palletH && l <= palletL);
+        };
+        const culpritIndex = remainingItems.findIndex((it) => !fitsAlone(it));
+        const idx = culpritIndex === -1 ? 0 : culpritIndex;
+        const tooBig = remainingItems.splice(idx, 1)[0];
         tooBig.skipPallet = true;
         packedPallets.push({ items: [tooBig], isRaw: true, w: tooBig.w, h: tooBig.h, l: tooBig.l });
         continue;
